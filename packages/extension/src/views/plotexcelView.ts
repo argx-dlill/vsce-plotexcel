@@ -117,7 +117,7 @@ export class PlotExcelView implements vscode.TreeDataProvider<Node> {
         {
           kind: 'empty',
           label: 'Generate one from a folder of plots',
-          command: { command: 'plotexcel.generateLayout', title: 'Generate Table Layout' },
+          command: { command: 'plotexcel.generateLayout', title: 'Render in Rows' },
         },
       ];
     }

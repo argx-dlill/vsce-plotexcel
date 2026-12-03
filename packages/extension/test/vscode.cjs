@@ -27,6 +27,11 @@ const recorder = {
   disposables: 0,
   warnings: [],
   messages: [],
+  opened: [],
+  external: [],
+  statusBar: [],
+  inputs: [],
+  panels: [],
   reset() {
     this.commands.clear();
     this.executed.length = 0;
@@ -37,14 +42,37 @@ const recorder = {
     this.disposables = 0;
     this.warnings.length = 0;
     this.messages.length = 0;
+    this.opened.length = 0;
+    this.external.length = 0;
+    this.statusBar.length = 0;
+    this.inputs.length = 0;
+    this.panels.length = 0;
     workspaceState.workspaceFolders = undefined;
     workspaceState.settings = {};
     workspaceState.documents = [];
     workspaceState.isTrusted = true;
+    workspaceState.files = {};
+    workspaceState.directories = [];
+    workspaceState.inputAnswers = [];
   },
 };
 
-const workspaceState = { workspaceFolders: undefined, settings: {}, documents: [], isTrusted: true };
+// `files` and `directories` are keyed on a forward-slashed path, which is what
+// `Uri.path` holds whichever way the path was built.
+const workspaceState = {
+  workspaceFolders: undefined,
+  settings: {},
+  documents: [],
+  isTrusted: true,
+  files: {},
+  directories: [],
+  // What the input boxes are answered with, in order.
+  inputAnswers: [],
+};
+
+// The buttons a notification offered. Options objects, such as `{ modal: true }`,
+// are not buttons.
+const actionsOf = (items) => items.filter((item) => typeof item === 'string');
 
 const disposable = (onDispose) => ({
   dispose() {
@@ -293,14 +321,23 @@ const workspace = {
   getWorkspaceFolder() {
     return workspaceState.workspaceFolders?.[0];
   },
+  // An in-memory file system a test can arrange. Anything not arranged is not
+  // there, which is what every test relied on before it could be arranged.
   fs: {
-    async stat() {
+    async stat(target) {
+      if (workspaceState.directories.includes(target.path)) return { type: 2, size: 0, ctime: 0, mtime: 0 };
+
+      const contents = workspaceState.files[target.path];
+      if (contents !== undefined) return { type: 1, size: contents.length, ctime: 0, mtime: 0 };
+
       throw new Error('ENOENT');
     },
-    async readFile() {
-      return Buffer.alloc(0);
+    async readFile(target) {
+      return Buffer.from(workspaceState.files[target.path] ?? '');
     },
-    async writeFile() {},
+    async writeFile(target, contents) {
+      workspaceState.files[target.path] = Buffer.from(contents);
+    },
     async createDirectory() {},
     async readDirectory() {
       return [];
@@ -342,22 +379,33 @@ const window = {
     recorder.views.push({ id, provider: options?.treeDataProvider });
     return { dispose() {}, reveal() {} };
   },
-  createWebviewPanel() {
-    return {
+  // Recorded whole, so a test can read the html a command put in it.
+  createWebviewPanel(viewType, title) {
+    const panel = {
+      viewType,
+      title,
       webview: { html: '', onDidReceiveMessage: () => disposable(), postMessage: async () => true, asWebviewUri: (u) => u, cspSource: '' },
       onDidDispose: () => disposable(),
       reveal() {},
       dispose() {},
     };
+    recorder.panels.push(panel);
+    return panel;
   },
-  async showInformationMessage() {
+  // Recorded so a test can assert what the person was told, and which buttons
+  // they were offered. Answering undefined is the "dismissed the notification"
+  // case.
+  async showInformationMessage(message, ...items) {
+    recorder.messages.push({ kind: 'information', message: String(message), actions: actionsOf(items) });
     return undefined;
   },
-  // Recorded so a test can assert what the person was told. Answering
-  // undefined is the "dismissed the notification" case.
-  async showWarningMessage(message) {
-    recorder.messages.push({ kind: 'warning', message: String(message) });
+  async showWarningMessage(message, ...items) {
+    recorder.messages.push({ kind: 'warning', message: String(message), actions: actionsOf(items) });
     return undefined;
+  },
+  setStatusBarMessage(text) {
+    recorder.statusBar.push(String(text));
+    return disposable();
   },
   async showErrorMessage() {
     return undefined;
@@ -365,8 +413,15 @@ const window = {
   async showQuickPick() {
     return undefined;
   },
-  async showInputBox() {
-    return undefined;
+  // Answers from `inputAnswers`, in order, and then as if dismissed. An answer
+  // the box's own validation refuses counts as dismissed too, since a person
+  // could not have submitted it.
+  async showInputBox(options = {}) {
+    const answer = workspaceState.inputAnswers.shift();
+    const refusal =
+      answer === undefined || options.validateInput === undefined ? undefined : await options.validateInput(answer);
+    recorder.inputs.push({ ...options, answer, refusal });
+    return refusal === undefined || refusal === null ? answer : undefined;
   },
   async showOpenDialog() {
     return undefined;
@@ -378,6 +433,7 @@ const window = {
     return undefined;
   },
   async showTextDocument(target) {
+    recorder.opened.push(target);
     return { document: { uri: target, getText: () => '' }, edit: async () => true, selection: undefined };
   },
   withProgress(_options, task) {
@@ -491,7 +547,10 @@ exports.workspace = workspace;
 exports.window = window;
 exports.languages = languages;
 exports.env = {
-  openExternal: async () => true,
+  async openExternal(target) {
+    recorder.external.push(target);
+    return true;
+  },
   clipboard: { writeText: async () => {}, readText: async () => '' },
   uiKind: 1,
   appName: 'stub',

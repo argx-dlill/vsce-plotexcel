@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.5.0 — 2026-12-03
+
+- **Two commands renamed to say how they arrange plots.** Generate Table Layout
+  is now **Render in Rows**, Lay Out Side by Side is **Render Side by Side**,
+  and One Row per Page is **Split Pages into Rows**. Command IDs are
+  unchanged, so keybindings keep working.
+- **Comparing two files with the same name works.** `run-1/fit.pdf` against
+  `run-2/fit.pdf` produced two columns called `fit.pdf`, and the layout then
+  refused to render with "Column names must be unique". The columns are now
+  named `run-1/fit.pdf` and `run-2/fit.pdf`, the way Lay Out Side by Side
+  already names them. The same goes for two folders with the same name.
+- **Compare with Revision says which commit it compared against.** The column
+  header was the file name and a 40-character hash. It now carries a
+  12-character hash and the commit's subject line — `fit.pdf at 1a2b3c4d5e6f —
+  Fix axis labels` — and the full hash, subject and date are kept in a comment
+  at the top of the layout. The layout's file name uses the same 12 characters.
+- **Generating a layout goes straight to the workbook.** Generate Table Layout
+  and Lay Out Side by Side used to open the new layout and wait for **Render
+  it**; now they render it at once. The layout is still written to
+  `.plotexcel/layouts/` and listed in the plotExcel view, so it can be edited
+  and rendered again whenever you like. If the page cap cut a file short, you
+  are asked about **Take all pages** before the render starts, so the workbook
+  has every page you chose. To get the old behaviour back, turn off the new
+  setting `plotexcel.renderAfterGenerate`.
+- **The workbook opens in Excel, without a notification to click through.**
+  With `plotexcel.openAfterRender` on, which is the default, a finished render
+  opens the workbook and says so in the status bar. It opens even when some
+  cells could not be produced — those cells are pictures saying what went wrong
+  — and a warning offers **Show details**. Turn the setting off to be asked
+  instead, with **Open** and **Reveal in File Explorer**.
+- **A render asks before it starts only above 1000 cells.** The default of
+  `plotexcel.confirmAbovePageCount` was 120, which a single generated folder
+  passes easily now that a file is no longer capped at four pages.
+- **Export Git History to Workbook.** Right-click a plot or a folder of plots
+  and get a workbook with a column per commit, newest first, each headed with
+  its 12-character hash and subject. A folder gets a row per file, with a gap
+  where a commit did not have that file. Uncommitted changes get a **Working
+  tree** column of their own at the front. There is no difference column — add
+  one for any two versions with **Add a Comparison Column…**. The new setting
+  `plotexcel.historyMaxCommits` (default 10) sets how many commits are shown.
+- **Quick Look shows every page, not just the first.** A PDF of up to four
+  pages opens in one panel, side by side or 2×2. For a longer one you are asked
+  which pages to show — `1,4-6,9`, up to sixteen — and they are laid out in a
+  grid. Click a page to open it full size. A single page still opens in the
+  image viewer, as before.
+
 ## 0.4.0 — 2026-09-04
 
 - **A layout no longer quietly stops at four pages.** `plotexcel.nPagesMax`

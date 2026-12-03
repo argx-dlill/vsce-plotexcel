@@ -246,6 +246,37 @@ already commits to, and what it learned along the way.
 - **Pages are counted from the working tree.** The revision's copy is not a
   file, so a plot deleted since falls back to one page. It is the one place
   this table guesses, and the row still appears — which is the point.
+- **Twelve characters of the hash, and the subject, in the column name.** The
+  full hash was on every cell and in the header, where nobody reads forty
+  characters. Twelve is what large repositories settle on to stay unique, and
+  git takes it anywhere it takes the full one. `abbreviateCommit` shortens only
+  a full-length hex hash: `HEAD~2` or a branch name from the command line is
+  left as typed, because cutting a branch name points at nothing. The full
+  hash, subject and date go into a comment, so a layout found a year later can
+  still be traced.
+- **`commitLabel` strips what a column name cannot hold.** The name sits inside
+  backticks in a diff cell, in a TSV cell, and in an `Only in …::center`
+  caption, so backticks, tabs, newlines and `::` go, and a trailing quote too —
+  `parseDiffSpec` strips one from the end of a name, and the diff would then
+  name no column. The subject is cut to 50 characters with an ellipsis.
+- **The "Only in" caption names the revision without its subject.** A caption
+  is classified by its text alone, so `Only in plots at 1a2b3c4d5e6f —
+  Regenerate fit.pdf::center` is read as a plot. The hash identifies the side
+  well enough there; the header beside it has the subject.
+
+## Comparing two paths
+
+- **Columns are named with `distinctLabels`, as Lay Out Side by Side names
+  them.** The basename was used, so `run-1/fit.pdf` against `run-2/fit.pdf`
+  made two `fit.pdf` columns and a layout that would not parse; two folders
+  with the same name did the same. The issue asked for the path from the common
+  root. `distinctLabels` gives the shortest suffix that tells the two apart,
+  which is usually the same thing, keeps Compare consistent with Side by Side,
+  and is already tested.
+- **The same path twice is grown once.** Comparing a file with itself is
+  legitimate — it checks the renderer — and growing a path that cannot be told
+  from itself stretched both names to the whole absolute path before the `(2)`
+  suffix separated them. Now it is `fit.pdf` and `fit.pdf (2)`.
 
 ## The right-click menu
 
@@ -397,7 +428,9 @@ Two bugs reported from the first real use, with one cause between them.
 - **Generating a layout is now cancellable.** It can start a browser per file,
   so it reports which file it is on and can be stopped. Cancelling does not
   abandon the layout: the files not yet counted fall back to what their own
-  structure says. A short layout is a nuisance, and an editable one.
+  structure says. A short layout is a nuisance, and an editable one. (Since
+  generating renders straight away, a cancelled count reaches the workbook too;
+  the layout is still on disk to fix and render again.)
 
 ## Laying plots out in columns
 
@@ -515,6 +548,96 @@ Two reports, both of them the extension doing something reasonable in silence.
   failed with ENOENT and "not a git repository". Each test process now gets a
   root of its own, and the CLI subprocess inherits it.
 
+## Generate goes straight to the workbook
+
+Generating a layout opened it in an editor and waited for **Render it**, and a
+finished render then offered to open what it had made. Two stops between asking
+for a workbook and having one, each a click that only ever had one answer.
+
+- **Generate Table Layout and Lay Out Side by Side render what they wrote.**
+  `plotexcel.renderAfterGenerate`, default on, skips the editor and runs
+  `plotexcel.render` on the new file. The file is still written, rather than
+  the workbook rendered from memory: it is what makes the first workbook a
+  starting point instead of a one-off, it is listed in the plotExcel view to
+  edit and render again, and Compare already worked this way. The editor
+  detour is still there with the setting off, for anyone who edits every
+  layout before rendering it.
+- **Take all pages is asked before the render, not after.** A workbook cannot
+  be topped up with the pages the cap left out, so the answer has to be in the
+  layout before rendering starts. It only interrupts when the cap really cut a
+  file short; the page-count estimate warning does not wait for an answer.
+- **`openAfterRender` opens the workbook even when cells failed.** A failed
+  cell is a placeholder image saying what went wrong, so the workbook is where
+  the explanation is; holding it back made the person with a problem take one
+  more step than everyone else. A warning with **Show details** still says
+  that something failed, because nothing that failed is told only in the log.
+  This also means Excel holds the lock described above after more renders than
+  before — the timestamped name is what keeps the next render from failing.
+- **No Open / Reveal notification when the workbook opens itself.** Excel
+  coming to the front says the render finished; a button to open what is
+  already opening is noise. A status bar line for five seconds names the file.
+  With `openAfterRender` off the old notification is unchanged, because then it
+  is the only way to the workbook.
+- **`confirmAbovePageCount` went from 120 to 1000.** 120 dates from a four-page
+  cap; at 25 pages a file, one folder of five reports passed it, so the
+  question came up on renders somebody had just asked for — and a render can be
+  cancelled from its progress notification anyway.
+- **The stub gained an in-memory `workspace.fs` and records more.** Files and
+  directories a test arranges, writes landing beside them, the buttons each
+  notification offered, editors opened, `openExternal` and status bar
+  messages. That is what lets a test run Generate and Render end to end against
+  real plots and ask what the person saw. Anything not arranged is still
+  absent, which is what the older tests relied on.
+
+## Exporting git history
+
+- **A working-tree column only when there are uncommitted changes.** `git
+  status --porcelain` on the file or folder decides it. A clean working tree
+  is the newest commit, so its column would only repeat the one beside it and
+  double the first column's render for nothing. Untracked plots count as
+  changes: they are on disk and in no commit. Without that column, a folder's
+  rows come from the commits alone, so a git-ignored plot does not get a row
+  of empty cells.
+- **How many commits is a setting, not a quick pick.** Every column multiplies
+  the render, so the number is a standing decision rather than a question to
+  answer each time: `plotexcel.historyMaxCommits`, default 10.
+- **No difference column.** A difference is between two columns, and with ten
+  of them which two is the reader's question. Add a Comparison Column answers
+  it on the finished layout.
+- **Duplicate column names are numbered, not avoided.** Twelve characters of
+  hash plus the subject keep commits apart in practice; a repeat gets `(2)`
+  rather than a longer hash, because this is the last line of defence against
+  a layout that will not parse, not the naming scheme. The same commit listed
+  twice is shown once.
+- **A plot only in history gets one row, counted as an estimate.** As in a
+  folder comparison, only the working tree can be counted. It is reported as
+  estimated with that reason, rather than as a file that failed to read.
+
+## Quick Look shows more than page 1
+
+Issue #6. Quick Look rendered page 1 and opened it in the image viewer, so
+the rest of a multi-page PDF could only be seen by generating a layout.
+
+- **Up to four pages are shown without asking; more, and it asks which.**
+  Four is what a 2×2 grid holds while each page is still readable. Rendering
+  forty pages to glance at two is a long wait for nothing, so a longer
+  document asks first, with `1-4` filled in and `1,4-6,9` as the example.
+- **One panel, at most sixteen pages.** A 4×4 grid is already small print;
+  past that the prompt points at generating a layout, which is the tool for
+  looking at everything.
+- **The selection is a set.** `9,2-3` shows 2, 3 and 9, in page order, each
+  once; `6-4` means `4-6`. The parser is in `core/src/spec/pageSelection.ts`
+  and never throws: its error is the sentence shown under the input box.
+- **One page still opens in the image viewer.** It was the right tool for
+  one image, and a webview would have lost its zoom. A tile in the grid opens
+  its page there too, on a click.
+- **Placeholders stay in the grid, unless every page failed.** A page that
+  cannot be rendered shows the pipeline's placeholder, labelled with the
+  reason. When none rendered, the reason is nearly always the same one — no
+  renderer — and a single warning says it better than a grid of them.
+- **Every format, not just PDF.** The issue was about PDFs, but a PowerPoint
+  deck has pages too, and the page counter already answers for every format.
+
 ## Still open
 
 - **The diff image.** It fades unchanged content, marks changes red and marks
@@ -529,3 +652,9 @@ Two reports, both of them the extension doing something reasonable in silence.
   its largest caveat. What stops it is that the page loads the core as ES
   modules from source, so the 10 MB wasm would be a fetch rather than a file,
   and `packages/browser` must reach no `node:` builtin.
+
+- **Commands are named for the arrangement, not the input.** Render in Rows
+  (was Generate Table Layout) and Render Side by Side (was Lay Out Side by
+  Side) both accept files or folders; they differ in whether plots stack as
+  rows or line up as columns. One Row per Page became Split Pages into Rows
+  so it does not read as a third render mode. Command IDs were kept.

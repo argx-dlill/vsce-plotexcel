@@ -27,11 +27,16 @@ this computer can render everything plotExcel handles.
 
 Or start from your own folder:
 
-1. Right-click a folder of plots → **Generate Table Layout**
-2. A `.plotexcel.tsv` file opens. It is a plain table — edit it however you like
-3. Press `Alt+R`, or run **plotExcel: Render plotExcel**
+1. Right-click a folder of plots → **Render in Rows**
+2. plotExcel writes a `.plotexcel.tsv` layout and renders it. The workbook
+   lands in `.plotexcel/out/` and opens in Excel
+3. To change it, open the layout from the **plotExcel** view in the Explorer.
+   It is a plain table — edit it however you like — then press `Alt+R`, or run
+   **plotExcel: Render plotExcel**
 
-The workbook lands in `.plotexcel/out/` and opens.
+To open the layout first and render when you are ready, turn off
+`plotexcel.renderAfterGenerate`. A layout with more than 1000 cells asks before
+it starts rendering.
 
 ## The layout file
 
@@ -63,7 +68,7 @@ Type `::` and completions appear; hover any cell to see what it resolves to.
 ## Several things side by side
 
 For a handful of things that are nearly the same — one folder per run, one
-export per week — select them all and right-click → **Lay Out Side by Side…**.
+export per week — select them all and right-click → **Render Side by Side…**.
 Each gets a column, and each row is one page, so page 3 of every one of them
 sits on the same row. Folders are paired by the path each file has inside them,
 so a file only some of them hold still gets a row with the gap visible.
@@ -81,6 +86,15 @@ is already there.
   against any git commit, tag or branch
 
 Changed pixels come out red; area covered by only one of the two, amber.
+
+To see how a plot changed over time rather than against one version,
+right-click it, or a folder of plots, → **Export Git History to Workbook**. Each
+of the last commits that touched it gets a column, newest first, and a folder
+gets a row per file, with a gap where a commit did not have that file. If there
+are uncommitted changes, the version on disk comes first as **Working tree**.
+There is no difference column; add one with **Add a Comparison Column…** for
+the two versions you care about. `plotexcel.historyMaxCommits` (default 10) sets
+how many commits are shown.
 
 ## What it needs on the machine
 
@@ -120,7 +134,8 @@ still open.
 `plotexcel.defaultResolution`, `plotexcel.nPagesMax`, `plotexcel.layoutLocation`,
 `plotexcel.officeConverter`, `plotexcel.browserPath`, `plotexcel.cacheSizeLimitMB`,
 `plotexcel.cacheWarnAtPercent`, `plotexcel.confirmAbovePageCount`,
-`plotexcel.openAfterRender`.
+`plotexcel.renderAfterGenerate`, `plotexcel.openAfterRender`,
+`plotexcel.historyMaxCommits`.
 
 ## Licence
 

@@ -3,12 +3,13 @@ import * as vscode from 'vscode';
 import { defaultCacheRoot } from '../../../core/src/cache/keys.ts';
 import { setCrop } from '../../../core/src/layout/editCell.ts';
 import { parseLayout } from '../../../core/src/layout/layoutFile.ts';
-import { renderPlot } from '../../../core/src/pipeline/renderPlot.ts';
+import { renderPlot, type RenderedPlot } from '../../../core/src/pipeline/renderPlot.ts';
 import { classifyCell, plotExtensionOf } from '../../../core/src/spec/classify.ts';
+import { parsePageSelection } from '../../../core/src/spec/pageSelection.ts';
 import { parsePlotSpec } from '../../../core/src/spec/plotSpec.ts';
 import type { PlotSpec } from '../../../core/src/types.ts';
 import { cellAt, headerLine, rangeOf } from '../language/cells.ts';
-import { machine, requireTrust, settings } from '../machine.ts';
+import { machine, pageCounter, requireTrust, settings } from '../machine.ts';
 import { log } from '../output.ts';
 
 /**
@@ -20,16 +21,229 @@ import { log } from '../output.ts';
  * render a single cell, which is nearly always already cached, and show it.
  */
 
-/** Right-click a plot file: render its first page and open it. */
-export async function quickLookCommand(uri?: vscode.Uri): Promise<void> {
+/**
+ * Up to this many pages are shown without asking which. Four is what a 2×2
+ * grid holds while each page is still large enough to read.
+ */
+export const QUICK_LOOK_ALL_PAGES_UP_TO = 4;
+
+/**
+ * The most pages one panel shows. A 4×4 grid is already small print; beyond
+ * that, a generated layout is the better tool, and the prompt says so.
+ */
+export const QUICK_LOOK_MAX_PAGES = 16;
+
+/**
+ * Right-click a plot file and see it.
+ *
+ * A single page opens in the image viewer. A short document is shown whole,
+ * a page to a tile; a long one first asks which pages, because rendering forty
+ * pages to glance at two is a long wait for nothing.
+ */
+export async function quickLookCommand(uri?: vscode.Uri, context?: vscode.ExtensionContext): Promise<void> {
   if (uri === undefined) return;
   if (plotExtensionOf(uri.fsPath) === undefined) {
     void vscode.window.showWarningMessage('plotExcel does not know how to render that kind of file.');
     return;
   }
 
-  const spec = parsePlotSpec(`${uri.fsPath}::resolution ${settings().defaultResolution}`);
-  await previewSpec(spec, undefined);
+  // Before counting, too: counting a Word or HTML file converts it.
+  if (!(await requireTrust())) return;
+
+  const name = basename(uri.fsPath);
+  const counter = await pageCounter(vscode.Uri.joinPath(uri, '..').fsPath);
+  const { pages: pageCount } = await counter(uri.fsPath).catch(() => ({ pages: 1 }));
+
+  const pages = await choosePages(name, pageCount);
+  if (pages === undefined) return;
+
+  const resolution = settings().defaultResolution;
+  const specs = pages.map((page) => parsePlotSpec(`${uri.fsPath}::page ${page}::resolution ${resolution}`));
+
+  if (specs.length === 1) {
+    await previewSpec(specs[0]!, undefined);
+    return;
+  }
+
+  await showPages(name, specs, context);
+}
+
+/** Every page of a short document; for a long one, the pages the person names. */
+async function choosePages(name: string, pageCount: number): Promise<readonly number[] | undefined> {
+  if (pageCount <= QUICK_LOOK_ALL_PAGES_UP_TO) {
+    return Array.from({ length: Math.max(1, pageCount) }, (_, index) => index + 1);
+  }
+
+  const answer = await vscode.window.showInputBox({
+    title: `Quick Look at ${name}`,
+    prompt: `${name} has ${pageCount} pages. Which should be shown? For example 1,4-6,9 — at most ${QUICK_LOOK_MAX_PAGES}.`,
+    placeHolder: 'e.g. 1,4-6,9',
+    value: `1-${QUICK_LOOK_ALL_PAGES_UP_TO}`,
+    validateInput: (text) => {
+      const selection = parsePageSelection(text, { pageCount, maxPages: QUICK_LOOK_MAX_PAGES });
+      return 'error' in selection ? selection.error : undefined;
+    },
+  });
+  if (answer === undefined) return undefined;
+
+  const selection = parsePageSelection(answer, { pageCount, maxPages: QUICK_LOOK_MAX_PAGES });
+  return 'error' in selection ? undefined : selection.pages;
+}
+
+/** Render several pages and show them together, in a grid. */
+async function showPages(
+  name: string,
+  specs: readonly PlotSpec[],
+  context: vscode.ExtensionContext | undefined,
+): Promise<void> {
+  const { tools } = await machine();
+
+  const rendered = await vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title: `plotExcel: rendering ${name}`, cancellable: true },
+    async (progress, token) => {
+      const results: { spec: PlotSpec; result: RenderedPlot }[] = [];
+
+      // One at a time: the renderer is single-threaded either way, and in
+      // order the progress message counts up the way a person reads it.
+      for (const [index, spec] of specs.entries()) {
+        if (token.isCancellationRequested) return undefined;
+        progress.report({ message: `page ${spec.page} (${index + 1} of ${specs.length})` });
+        results.push({ spec, result: await renderPlot(spec, { cacheRoot: defaultCacheRoot(), tools }) });
+      }
+
+      return results;
+    },
+  );
+  if (rendered === undefined) return;
+
+  // When nothing rendered, it is the same reason every time — no renderer,
+  // usually — and one sentence says it better than a grid of placeholders.
+  const firstIssue = rendered[0]?.result.issue;
+  if (firstIssue !== undefined && rendered.every(({ result }) => result.issue !== undefined)) {
+    void vscode.window.showWarningMessage(`plotExcel: ${firstIssue.headline}. ${firstIssue.details.join(' ')}`);
+    return;
+  }
+
+  const pageNumbers = specs.map((spec) => spec.page);
+  const panel = vscode.window.createWebviewPanel(
+    'plotexcel.quickLook',
+    `${name} — ${describePages(pageNumbers)}`,
+    { viewColumn: vscode.ViewColumn.Beside, preserveFocus: false },
+    { enableScripts: true },
+  );
+  context?.subscriptions.push(panel);
+
+  panel.webview.html = pagesGrid(
+    rendered.map(({ spec, result }) => ({
+      page: spec.page,
+      base64: result.png.toString('base64'),
+      ...(result.issue === undefined ? {} : { issue: result.issue.headline }),
+    })),
+  );
+
+  // A tile is small by design; clicking one opens that page full size, in the
+  // same image viewer a single-page Quick Look uses.
+  panel.webview.onDidReceiveMessage(async (message: { type: string; page?: number }) => {
+    const chosen = rendered.find(({ spec }) => spec.page === message.page);
+    if (message.type !== 'open' || chosen === undefined) return;
+
+    const target =
+      chosen.result.cachePath === undefined ? await scratchCopy(chosen.result.png) : vscode.Uri.file(chosen.result.cachePath);
+    await vscode.commands.executeCommand('vscode.open', target, { preview: true, viewColumn: vscode.ViewColumn.Active });
+  });
+
+  log().info(`Quick Look: ${name}, ${describePages(pageNumbers)}`);
+}
+
+/** `pages 1–4`, `pages 1, 4–6, 9`: the selection written back the way it was typed. */
+export function describePages(pages: readonly number[]): string {
+  const runs: string[] = [];
+
+  for (let start = 0; start < pages.length; ) {
+    let end = start;
+    while (end + 1 < pages.length && pages[end + 1] === pages[end]! + 1) end += 1;
+    runs.push(end === start ? String(pages[start]) : `${pages[start]}–${pages[end]}`);
+    start = end + 1;
+  }
+
+  return `${pages.length === 1 ? 'page' : 'pages'} ${runs.join(', ')}`;
+}
+
+/**
+ * How many columns a grid of `count` pages gets: two side by side, four as
+ * 2×2, and after that as near square as it divides.
+ */
+export function gridColumns(count: number): number {
+  if (count <= 1) return 1;
+  if (count <= 4) return 2;
+  return Math.ceil(Math.sqrt(count));
+}
+
+export interface GridPage {
+  readonly page: number;
+  readonly base64: string;
+  /** Set when the image is a placeholder, so the tile can say so. */
+  readonly issue?: string;
+}
+
+/**
+ * The Quick Look panel for several pages. Exported, like {@link cropPage}, so
+ * it can be looked at outside VS Code; and like it, everything is inline under
+ * a CSP that allows only `data:` images and the one script.
+ */
+export function pagesGrid(pages: readonly GridPage[]): string {
+  const nonce = String(Date.now());
+  const columns = gridColumns(pages.length);
+  const rows = Math.ceil(pages.length / columns);
+
+  const tiles = pages
+    .map(
+      ({ page, base64, issue }) => `
+    <figure data-page="${page}" title="Open page ${page} full size">
+      <img src="data:image/png;base64,${base64}" alt="page ${page}">
+      <figcaption>Page ${page}${issue === undefined ? '' : ` — ${escapeHtml(issue)}`}</figcaption>
+    </figure>`,
+    )
+    .join('');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
+<style>
+  html, body { height: 100%; }
+  body {
+    margin: 0; padding: 8px; box-sizing: border-box; font-family: var(--vscode-font-family);
+    color: var(--vscode-foreground);
+    display: grid; gap: 8px;
+    grid-template-columns: repeat(${columns}, minmax(0, 1fr));
+    grid-template-rows: repeat(${rows}, minmax(0, 1fr));
+  }
+  figure {
+    margin: 0; min-height: 0; display: flex; flex-direction: column; gap: 4px; cursor: zoom-in;
+  }
+  img {
+    flex: 1; min-height: 0; width: 100%; object-fit: contain; background: white;
+    box-shadow: 0 0 0 1px var(--vscode-panel-border);
+  }
+  figure:hover img { box-shadow: 0 0 0 2px var(--vscode-focusBorder); }
+  figcaption { font-size: 12px; opacity: 0.75; text-align: center; }
+</style>
+</head>
+<body>${tiles}
+<script nonce="${nonce}">
+  const vscode = acquireVsCodeApi();
+  for (const figure of document.querySelectorAll('figure')) {
+    figure.addEventListener('click', () => vscode.postMessage({ type: 'open', page: Number(figure.dataset.page) }));
+  }
+</script>
+</body>
+</html>`;
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 }
 
 /** With the cursor in a plot cell: render exactly that cell, crop and all. */

@@ -18,6 +18,7 @@ import {
   selectForDiffCommand,
 } from './commands/compare.ts';
 import { generateLayoutCommand, layoutSideBySideCommand } from './commands/generate.ts';
+import { exportHistoryCommand } from './commands/history.ts';
 import { checkSetupCommand, cleanProjectCommand, clearCacheCommand } from './commands/maintenance.ts';
 import { cropAssistantCommand, previewCellCommand, quickLookCommand } from './commands/preview.ts';
 import { renderCommand } from './commands/render.ts';
@@ -80,7 +81,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   register('plotexcel.sortRows', () => sortRowsCommand());
 
   // Looking at plots
-  register('plotexcel.quickLook', (uri?: vscode.Uri) => quickLookCommand(uri));
+  register('plotexcel.quickLook', (uri?: vscode.Uri) => quickLookCommand(uri, context));
   register('plotexcel.previewCell', () => previewCellCommand());
   register('plotexcel.cropAssistant', () => cropAssistantCommand(context));
 
@@ -89,6 +90,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   register('plotexcel.compareWithSelected', (uri?: vscode.Uri) => compareWithSelectedCommand(selection, uri));
   register('plotexcel.compareTwoSelected', (uri?: vscode.Uri, uris?: vscode.Uri[]) => compareTwoSelectedCommand(uri, uris));
   register('plotexcel.compareWithRevision', (uri?: vscode.Uri) => compareWithRevisionCommand(selection, uri));
+  register('plotexcel.exportHistory', (uri?: vscode.Uri) => exportHistoryCommand(selection, uri));
   register('plotexcel.clearDiffSelection', () => selection.clear());
 
   // Housekeeping

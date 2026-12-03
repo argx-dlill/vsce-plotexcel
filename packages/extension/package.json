@@ -2,7 +2,7 @@
   "name": "plotexcel",
   "displayName": "plotExcel",
   "description": "Arrange PDF and image plots into an Excel workbook, with cropping, page extraction, git revisions and visual diffs.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "dlill",
   "license": "AGPL-3.0-or-later",
   "icon": "media/icon.png",
@@ -104,12 +104,12 @@
       },
       {
         "command": "plotexcel.generateLayout",
-        "title": "Generate Table Layout",
+        "title": "Render in Rows",
         "category": "plotExcel"
       },
       {
         "command": "plotexcel.layoutSideBySide",
-        "title": "Lay Out Side by Side...",
+        "title": "Render Side by Side...",
         "category": "plotExcel"
       },
       {
@@ -145,7 +145,7 @@
       },
       {
         "command": "plotexcel.expandPages",
-        "title": "One Row per Page",
+        "title": "Split Pages into Rows",
         "category": "plotExcel"
       },
       {
@@ -189,6 +189,11 @@
       {
         "command": "plotexcel.compareWithRevision",
         "title": "Visual Compare with Revision...",
+        "category": "plotExcel"
+      },
+      {
+        "command": "plotexcel.exportHistory",
+        "title": "Export Git History to Workbook",
         "category": "plotExcel"
       },
       {
@@ -296,6 +301,11 @@
           "command": "plotexcel.compareWithRevision",
           "when": "explorerResourceIsFolder || resourceExtname =~ /^\\.(pdf|png|docx|pptx|xlsx|html|htm)$/i",
           "group": "3_compare@13"
+        },
+        {
+          "command": "plotexcel.exportHistory",
+          "when": "explorerResourceIsFolder || resourceExtname =~ /^\\.(pdf|png|docx|pptx|xlsx|html|htm)$/i",
+          "group": "3_compare@14"
         },
         {
           "command": "plotexcel.render",
@@ -453,6 +463,10 @@
           "when": "plotexcel.hasSelection"
         },
         {
+          "command": "plotexcel.exportHistory",
+          "when": "plotexcel.hasSelection"
+        },
+        {
           "command": "plotexcel.clearDiffSelection",
           "when": "plotexcel.hasSelection"
         },
@@ -557,7 +571,7 @@
           {
             "id": "plotexcel.generate",
             "title": "Start from a folder of plots",
-            "description": "Right-click the folder your plots are in and choose **Generate Table Layout**. You get a table with every plot and page already filled in.\n[Generate a layout](command:plotexcel.generateLayout)",
+            "description": "Right-click the folder your plots are in and choose **Render in Rows**. You get a table with every plot and page already filled in, rendered straight into a workbook that opens in Excel.\n[Render in rows](command:plotexcel.generateLayout)",
             "media": {
               "markdown": "media/walkthrough-generate.md"
             },
@@ -568,7 +582,7 @@
           {
             "id": "plotexcel.edit",
             "title": "Edit the table",
-            "description": "The layout is an ordinary tab-separated file. Delete rows you do not want, reorder them, write captions, and crop a plot by adding `::xmax 85`.",
+            "description": "The layout is an ordinary tab-separated file, listed in the plotExcel view in the Explorer. Delete rows you do not want, reorder them, write captions, and crop a plot by adding `::xmax 85`.",
             "media": {
               "markdown": "media/walkthrough-edit.md"
             },
@@ -619,7 +633,7 @@
             "Ask each time a layout is generated."
           ],
           "default": "projectFolder",
-          "markdownDescription": "Where `Generate Table Layout` writes new layout files."
+          "markdownDescription": "Where `Render in Rows` writes new layout files."
         },
         "plotexcel.defaultResolution": {
           "type": "number",
@@ -636,8 +650,19 @@
         },
         "plotexcel.confirmAbovePageCount": {
           "type": "number",
-          "default": 120,
+          "default": 1000,
           "description": "Ask for confirmation before rendering more images than this in one run."
+        },
+        "plotexcel.renderAfterGenerate": {
+          "type": "boolean",
+          "default": true,
+          "description": "Render straight into a workbook once Render in Rows or Render Side by Side has written the layout. The layout file is still saved and listed in the plotExcel view, to edit and render again later. Turn this off to open the layout in an editor first, with a Render it button."
+        },
+        "plotexcel.historyMaxCommits": {
+          "type": "number",
+          "default": 10,
+          "minimum": 1,
+          "description": "Most commits shown when exporting a file's or folder's history; one column each, newest first."
         },
         "plotexcel.cacheSizeLimitMB": {
           "type": "number",
@@ -672,7 +697,7 @@
         "plotexcel.openAfterRender": {
           "type": "boolean",
           "default": true,
-          "description": "Open the workbook when a render finishes."
+          "description": "Open the workbook in Excel when a render finishes, even when some cells could not be produced: those cells are images saying what went wrong, and a warning offers the details. Turn this off to be asked instead, with Open and Reveal in File Explorer."
         }
       }
     },
@@ -689,7 +714,7 @@
     "viewsWelcome": [
       {
         "view": "plotexcel.view",
-        "contents": "Turn a folder of plots into one Excel workbook.\n[Generate a layout from a folder](command:plotexcel.generateLayout)\n[Open a sample project](command:plotexcel.openSample)\nOr take the [five-step walkthrough](command:plotexcel.openWalkthrough), which starts by [checking what this computer can do](command:plotexcel.checkSetup)."
+        "contents": "Turn a folder of plots into one Excel workbook.\n[Render a folder in rows](command:plotexcel.generateLayout)\n[Open a sample project](command:plotexcel.openSample)\nOr take the [five-step walkthrough](command:plotexcel.openWalkthrough), which starts by [checking what this computer can do](command:plotexcel.checkSetup)."
       }
     ],
     "keybindings": [

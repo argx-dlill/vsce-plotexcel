@@ -38,12 +38,14 @@ export function settings() {
     layoutLocation: configuration.get<'projectFolder' | 'besideSource' | 'ask'>('layoutLocation', 'projectFolder'),
     defaultResolution: configuration.get<number>('defaultResolution', 150),
     nPagesMax: configuration.get<number>('nPagesMax', 25),
-    confirmAbovePageCount: configuration.get<number>('confirmAbovePageCount', 120),
+    confirmAbovePageCount: configuration.get<number>('confirmAbovePageCount', 1000),
     cacheSizeLimitMB: configuration.get<number>('cacheSizeLimitMB', 1024),
     cacheWarnAtPercent: configuration.get<number>('cacheWarnAtPercent', 80),
     officeConverter: configuration.get<'auto' | 'msoffice' | 'libreoffice' | 'off'>('officeConverter', 'auto'),
     browserPath: configuration.get<string>('browserPath', ''),
     openAfterRender: configuration.get<boolean>('openAfterRender', true),
+    renderAfterGenerate: configuration.get<boolean>('renderAfterGenerate', true),
+    historyMaxCommits: configuration.get<number>('historyMaxCommits', 10),
   };
 }
 

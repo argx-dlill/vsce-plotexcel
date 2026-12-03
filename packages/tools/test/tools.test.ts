@@ -173,6 +173,44 @@ describe('git revisions', () => {
 
     assert.equal(await createGitRevisionReader().listFiles(loose, 'HEAD'), undefined);
   });
+
+  it('tells a file or folder with uncommitted changes from a clean one', async () => {
+    const repository = scratch();
+    const git = (...args: string[]) => execFileSync('git', ['-C', repository, ...args], { stdio: 'pipe' });
+
+    git('init', '-q');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'Test');
+
+    const figures = path.join(repository, 'figs');
+    const others = path.join(repository, 'other');
+    execFileSync('mkdir', ['-p', figures, others]);
+    writeFileSync(path.join(figures, 'fit.png'), 'committed');
+    writeFileSync(path.join(others, 'plot.png'), 'committed');
+    git('add', '.');
+    git('commit', '-q', '-m', 'first');
+
+    const reader = createGitRevisionReader();
+    assert.equal(await reader.hasUncommittedChanges(path.join(figures, 'fit.png')), false);
+    assert.equal(await reader.hasUncommittedChanges(figures), false);
+
+    writeFileSync(path.join(figures, 'fit.png'), 'edited');
+    assert.equal(await reader.hasUncommittedChanges(path.join(figures, 'fit.png')), true);
+    assert.equal(await reader.hasUncommittedChanges(figures), true);
+    // A change somewhere else is not a change here.
+    assert.equal(await reader.hasUncommittedChanges(others), false);
+
+    // A plot nobody has committed yet is a change too: the working tree has
+    // something no commit does.
+    writeFileSync(path.join(others, 'new.png'), 'untracked');
+    assert.equal(await reader.hasUncommittedChanges(others), true);
+  });
+
+  it('says a file outside a repository has no uncommitted changes, rather than failing', async () => {
+    const outside = path.join(scratch(), 'loose.png');
+    writeFileSync(outside, 'x');
+    assert.equal(await createGitRevisionReader().hasUncommittedChanges(outside), false);
+  });
 });
 
 describe('fitWorkbookToOnePage', () => {

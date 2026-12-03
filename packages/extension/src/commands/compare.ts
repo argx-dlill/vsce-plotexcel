@@ -1,6 +1,10 @@
 import * as vscode from 'vscode';
 
-import { generateComparison, generateFolderComparison } from '../../../core/src/build/generateLayout.ts';
+import {
+  abbreviateCommit,
+  generateComparison,
+  generateFolderComparison,
+} from '../../../core/src/build/generateLayout.ts';
 import { formatLayout, type LayoutFile } from '../../../core/src/layout/layoutFile.ts';
 import { createGitRevisionReader } from '../../../tools/src/git.ts';
 import { pageCounter, requireTrust, settings } from '../machine.ts';
@@ -130,6 +134,10 @@ export async function compareWithRevisionCommand(state: SelectionState, uri?: vs
   if (picked === undefined) return;
 
   const commit = picked.revision.hash;
+  const revision = { commitSubject: picked.revision.subject, commitDate: picked.revision.date };
+  // The same twelve characters the layout's `::commit` cells use, rather than
+  // git's `%h`, whose length depends on the size of the repository.
+  const name = `${basename(target)}-vs-${abbreviateCommit(commit)}`;
   const configuration = settings();
 
   if (isFolder) {
@@ -142,6 +150,7 @@ export async function compareWithRevisionCommand(state: SelectionState, uri?: vs
         generateFolderComparison({
           left: target.fsPath,
           commit,
+          ...revision,
           ...(commitFiles === undefined ? {} : { commitFiles }),
           layoutDir,
           resolution: configuration.defaultResolution,
@@ -149,7 +158,7 @@ export async function compareWithRevisionCommand(state: SelectionState, uri?: vs
           pageCounter: await pageCounter(layoutDir),
         }),
       target,
-      `${basename(target)}-vs-${picked.revision.shortHash}`,
+      name,
     );
   } else {
     await buildAndRender(
@@ -157,19 +166,20 @@ export async function compareWithRevisionCommand(state: SelectionState, uri?: vs
         generateComparison({
           first: target.fsPath,
           commit,
+          ...revision,
           layoutDir,
           resolution: configuration.defaultResolution,
           pageCounter: await pageCounter(layoutDir),
         }),
       target,
-      `${basename(target)}-vs-${picked.revision.shortHash}`,
+      name,
     );
   }
 
   await state.clear();
 }
 
-async function isDirectory(uri: vscode.Uri): Promise<boolean> {
+export async function isDirectory(uri: vscode.Uri): Promise<boolean> {
   try {
     const stat = await vscode.workspace.fs.stat(uri);
     return stat.type === vscode.FileType.Directory;
@@ -180,10 +190,15 @@ async function isDirectory(uri: vscode.Uri): Promise<boolean> {
 
 // ------------------------------------------------------------------------- //
 
-async function buildAndRender(
+/**
+ * Write a generated layout to the project folder, then render it. The history
+ * export shares it: the same flow, with a column per commit instead of a pair.
+ */
+export async function buildAndRender(
   build: (layoutDir: string) => Promise<{ layout: LayoutFile }> | { layout: LayoutFile },
   near: vscode.Uri,
   name: string,
+  what = 'comparison',
 ): Promise<void> {
   const folder = await chooseFolder(near);
   if (folder === undefined) return;
@@ -193,17 +208,17 @@ async function buildAndRender(
   const layoutDir = vscode.Uri.joinPath(destination, '..').fsPath;
 
   const generated = await vscode.window.withProgress(
-    { location: vscode.ProgressLocation.Window, title: 'plotExcel: preparing comparison…' },
+    { location: vscode.ProgressLocation.Window, title: `plotExcel: preparing ${what}…` },
     async () => build(layoutDir),
   );
 
   await vscode.workspace.fs.writeFile(destination, Buffer.from(formatLayout(generated.layout), 'utf8'));
-  log().info(`Comparison layout written to ${vscode.workspace.asRelativePath(destination)}.`);
+  log().info(`Layout for the ${what} written to ${vscode.workspace.asRelativePath(destination)}.`);
 
   await vscode.commands.executeCommand('plotexcel.render', destination);
 }
 
-function basename(uri: vscode.Uri): string {
+export function basename(uri: vscode.Uri): string {
   const parts = uri.path.split('/').filter((part) => part.length > 0);
   const last = parts[parts.length - 1] ?? 'plot';
   return last.replace(/\.[^.]+$/, '');

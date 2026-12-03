@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 
 import { classifyCell, plotExtensionOf } from '../src/spec/classify.ts';
 import { parseDiffSpec } from '../src/spec/diffSpec.ts';
+import { parsePageSelection } from '../src/spec/pageSelection.ts';
 import { parsePlotSpec } from '../src/spec/plotSpec.ts';
 import { parseTextSpec } from '../src/spec/textSpec.ts';
 import { SpecError } from '../src/types.ts';
@@ -204,5 +205,47 @@ describe('a diff cell with options', () => {
 
   it('complains about anything else after the bracket', () => {
     assert.throws(() => parseDiffSpec('diff(A, B) 0.2'), /after its closing bracket/);
+  });
+});
+
+describe('choosing pages to look at', () => {
+  const twelve = { pageCount: 12 };
+
+  it('reads single pages and ranges, as a print dialog does', () => {
+    assert.deepEqual(parsePageSelection('1,4-6,9', twelve), { pages: [1, 4, 5, 6, 9] });
+  });
+
+  it('accepts spaces anywhere, and spaces alone as separators', () => {
+    assert.deepEqual(parsePageSelection(' 1 , 4 - 6 9 ', twelve), { pages: [1, 4, 5, 6, 9] });
+  });
+
+  it('gives pages in page order, each once', () => {
+    assert.deepEqual(parsePageSelection('9,2-4,3,1', twelve), { pages: [1, 2, 3, 4, 9] });
+  });
+
+  it('reads a backwards range as the same range forwards', () => {
+    assert.deepEqual(parsePageSelection('6-4', twelve), { pages: [4, 5, 6] });
+  });
+
+  it('accepts the en dash a word processor turns a hyphen into', () => {
+    assert.deepEqual(parsePageSelection('2–3', twelve), { pages: [2, 3] });
+  });
+
+  it('says which page is past the end', () => {
+    const answer = parsePageSelection('1,14', twelve);
+    assert.ok('error' in answer);
+    assert.match(answer.error, /12 pages, so 14 is past the end/);
+  });
+
+  it('refuses page 0, an empty answer and anything that is not a number', () => {
+    for (const text of ['0', '', '  ', 'two', '1-', '3-x']) {
+      assert.ok('error' in parsePageSelection(text, twelve), `"${text}" should be refused`);
+    }
+  });
+
+  it('refuses more pages than may be shown at once, and suggests a layout instead', () => {
+    const answer = parsePageSelection('1-12', { pageCount: 12, maxPages: 6 });
+    assert.ok('error' in answer);
+    assert.match(answer.error, /more than 6 pages.*generate a layout/);
   });
 });

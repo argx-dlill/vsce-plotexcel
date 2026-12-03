@@ -87,7 +87,7 @@ describe('menus and keybindings', () => {
    *
    * Spread across the Explorer's own groups, the entries landed nowhere near
    * each other — Select for Visual Diff sat several separators away from
-   * Generate Table Layout, with unrelated commands between them, and no way to
+   * Render in Rows, with unrelated commands between them, and no way to
    * tell which of them came from this extension.
    */
   it('puts everything it adds to the Explorer in one submenu', () => {

@@ -33,6 +33,7 @@ The whole of what plotExcel *is*, with nothing platform-specific in it.
 | `spec/plotSpec.ts` | `path::page 2::xmin 10` into a `PlotSpec`. Keys match exactly. |
 | `spec/textSpec.ts` | A caption and its style. The style is taken from the last `::` only when that segment is a real style name. |
 | `spec/diffSpec.ts` | ``diff(`A`, `B`)``, with backtick-aware comma splitting. |
+| `spec/pageSelection.ts` | `1,4-6,9` into a set of pages, for Quick Look. Answers with an error sentence rather than throwing. |
 | `styles.ts` | The ten styles, transcribed from the R package. |
 | `types.ts` | `PlotSpec`, `Cell`, `SpecError`. Written without parameter properties — Node's type stripping cannot emit them. |
 
@@ -61,7 +62,7 @@ The whole of what plotExcel *is*, with nothing platform-specific in it.
 | `zip/zip.ts` | Deterministic ZIP on `node:zlib`. Also reads, for the Office converters. |
 | `units.ts` | Centimetres to column widths and row heights. `COLUMN_WIDTH_PER_CM = 5.3` and the rest were measured from the R package's own output, not derived. |
 | `build/renderLayout.ts` | Layout in, workbook out. Orchestrates the pipeline, collects issues, reports progress. |
-| `build/generateLayout.ts` | A folder (or two, for a comparison) into a layout. Also *n* files or folders side by side, a column each. |
+| `build/generateLayout.ts` | A folder (or two, for a comparison) into a layout. Also *n* files or folders side by side, a column each, and a file or folder through its git history, a column per commit. |
 | `build/exportPdf.ts` | The workbook to PDF, when a converter exists. |
 | `samples/samplePdf.ts` | A real PDF, written by hand, cross-reference table and all. |
 | `samples/sampleProject.ts` | Four plots and a layout, generated so they cannot drift from the code. |
@@ -81,13 +82,13 @@ Every adapter. Each one optional, each one detected, none required.
 | `discover.ts` | `inspectMachine` → a `Tools` object plus a report in words rather than tool names. |
 | `renderers/*` | Ghostscript, Poppler, MuPDF. First one found wins. |
 | `converters/*` | Microsoft Office, LibreOffice (own profile per conversion, so two can run at once), Chromium for HTML, and a page-setup fixer for `.xlsx` inputs. |
-| `git.ts` | Reading a file at a revision. |
+| `git.ts` | Reading a file at a revision; listing a file's commits, a folder's files at a commit, and whether either has uncommitted changes. |
 
 ---
 
-## packages/extension — 3,000 lines, 42 tests
+## packages/extension — 3,000 lines, 53 tests
 
-28 commands, 60 menu entries, 4 keybindings, a tree view, a walkthrough and
+29 commands, 62 menu entries, 4 keybindings, a tree view, a walkthrough and
 seven editor features. **Never run in a real extension host** — but activated
 in every test run against `test/vscode.cjs`, a recording stub, and checked
 against its own manifest.
@@ -95,7 +96,7 @@ against its own manifest.
 | Area | Files |
 |---|---|
 | Entry | `extension.ts` — registers everything; the list of what exists |
-| Commands | `commands/{render,generate,compare,preview,edit,maintenance,sample}.ts` |
+| Commands | `commands/{render,generate,compare,history,preview,edit,maintenance,sample}.ts` |
 | Editor features | `language/{diagnostics,completion,hover,codelens,codeActions,format,drop,cells}.ts` |
 | Plumbing | `storage.ts` (the `.plotexcel/` folder), `machine.ts` (settings + detection cache), `layouts.ts`, `selection.ts` (diff selection + status bar), `output.ts`, `pageCap.ts` (what `nPagesMax` left out), `watch.ts` |
 | View | `views/plotexcelView.ts` |

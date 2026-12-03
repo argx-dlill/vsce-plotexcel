@@ -5,15 +5,21 @@ import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  abbreviateCommit,
+  commitLabel,
   distinctLabels,
   findPlotFiles,
   generateComparison,
   generateFolderComparison,
   generateFromFolder,
+  generateHistory,
   generateSideBySide,
+  type GeneratedLayout,
 } from '../src/build/generateLayout.ts';
 import { formatLayout, parseLayout } from '../src/layout/layoutFile.ts';
 import { cacheStats, clearCache, formatBytes, pruneCache } from '../src/pipeline/cache.ts';
+import { classifyCell } from '../src/spec/classify.ts';
+import { parseDiffSpec } from '../src/spec/diffSpec.ts';
 import { tempDir } from './tmpdir.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -34,6 +40,28 @@ function tree(): string {
   writeFileSync(path.join(root, '.git', 'also-ignored.pdf'), '%PDF-1.4');
 
   return root;
+}
+
+/** A full 40-character hash, as git hands it over. */
+const HASH = '1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b';
+
+/**
+ * Written, read back, and every diff cell naming a column that exists. A
+ * generated layout that fails any of these is one the user cannot render
+ * without first working out what went wrong with it.
+ */
+function assertRoundTrips(generated: GeneratedLayout): void {
+  const { layout, diagnostics } = parseLayout(formatLayout(generated.layout));
+
+  assert.deepEqual(diagnostics, [], 'a repeated or empty column name would show up here');
+  assert.deepEqual(layout.columns, generated.layout.columns);
+  assert.deepEqual(layout.rows, generated.layout.rows);
+
+  for (const cell of layout.rows.flat().filter((candidate) => candidate.startsWith('diff('))) {
+    const diff = parseDiffSpec(cell);
+    assert.ok(layout.columns.includes(diff.column1), `${cell} names a column that is not there`);
+    assert.ok(layout.columns.includes(diff.column2), `${cell} names a column that is not there`);
+  }
 }
 
 describe('findPlotFiles', () => {
@@ -228,6 +256,65 @@ describe('generateComparison', () => {
     assert.match(generated.layout.rows[0]![2]!, /::commit HEAD~2$/);
   });
 
+  it('tells apart two files that share a name, and the layout still parses', async () => {
+    const root = tree();
+    mkdirSync(path.join(root, 'run-1'), { recursive: true });
+    mkdirSync(path.join(root, 'run-2'), { recursive: true });
+    copyFileSync(path.join(docs, '04-IrisMulti.pdf'), path.join(root, 'run-1', 'fit.pdf'));
+    copyFileSync(path.join(docs, '04-IrisMulti.pdf'), path.join(root, 'run-2', 'fit.pdf'));
+
+    const generated = await generateComparison({
+      first: path.join(root, 'run-1', 'fit.pdf'),
+      second: path.join(root, 'run-2', 'fit.pdf'),
+      layoutDir: root,
+    });
+
+    assert.deepEqual(generated.layout.columns, ['Page', 'run-1/fit.pdf', 'run-2/fit.pdf', 'Difference']);
+    assert.equal(generated.layout.rows[0]![3], 'diff(`run-1/fit.pdf`, `run-2/fit.pdf`)');
+    assertRoundTrips(generated);
+  });
+
+  it('still compares a file with itself, under two names', async () => {
+    const root = tree();
+    const multi = path.join(root, 'figs', 'multi.pdf');
+    const generated = await generateComparison({ first: multi, second: multi, layoutDir: root });
+
+    assert.deepEqual(generated.layout.columns, ['Page', 'multi.pdf', 'multi.pdf (2)', 'Difference']);
+    assertRoundTrips(generated);
+  });
+
+  it('shortens a full hash to twelve characters and puts the subject in the column name', async () => {
+    const root = tree();
+    const generated = await generateComparison({
+      first: path.join(root, 'figs', 'single.pdf'),
+      commit: HASH,
+      commitSubject: 'Fix axis labels',
+      commitDate: '2026-11-02',
+      layoutDir: root,
+    });
+
+    assert.equal(generated.layout.columns[2], 'single.pdf at 1a2b3c4d5e6f — Fix axis labels');
+    assert.match(generated.layout.rows[0]![2]!, /::commit 1a2b3c4d5e6f$/);
+    assert.ok(
+      generated.layout.comments.includes(`# Compared against ${HASH} — Fix axis labels (2026-11-02).`),
+      'the full hash stays in the layout, so the comparison can be traced',
+    );
+    assertRoundTrips(generated);
+  });
+
+  it('keeps a backtick in the subject from breaking the diff cell', async () => {
+    const root = tree();
+    const generated = await generateComparison({
+      first: path.join(root, 'figs', 'single.pdf'),
+      commit: HASH,
+      commitSubject: 'Use `ggsave()` for the "fit" plot',
+      layoutDir: root,
+    });
+
+    assert.equal(generated.layout.columns[2], 'single.pdf at 1a2b3c4d5e6f — Use ggsave() for the "fit" plot');
+    assertRoundTrips(generated);
+  });
+
   it('takes every page of both sides, so nothing is ever cut short', async () => {
     const root = tree();
     const generated = await generateComparison({
@@ -275,6 +362,24 @@ describe('generateFolderComparison', () => {
     assert.ok(row, 'the extra file must still get a row');
     assert.equal(row![2], '');
     assert.match(row![3]!, /^Only in /);
+  });
+
+  it('tells apart two folders that share a name, and the layout still parses', async () => {
+    const root = tempDir('same-name');
+    const left = path.join(root, 'run-1', 'plots');
+    const right = path.join(root, 'run-2', 'plots');
+    mkdirSync(left, { recursive: true });
+    mkdirSync(right, { recursive: true });
+    copyFileSync(path.join(docs, '01-Iris.pdf'), path.join(left, 'fit.pdf'));
+    copyFileSync(path.join(docs, '01-Iris.pdf'), path.join(right, 'fit.pdf'));
+    copyFileSync(path.join(docs, '01-Iris.pdf'), path.join(left, 'only-here.pdf'));
+
+    const generated = await generateFolderComparison({ left, right, layoutDir: root, nPagesMax: 1 });
+
+    assert.deepEqual(generated.layout.columns, ['Description', 'run-1/plots', 'run-2/plots', 'Difference']);
+    const row = generated.layout.rows.find((candidate) => candidate[0]!.includes('only-here'));
+    assert.equal(row![3], 'Only in run-1/plots::center', 'the caption names the side the way the header does');
+    assertRoundTrips(generated);
   });
 });
 
@@ -418,6 +523,10 @@ describe('distinctLabels', () => {
     assert.deepEqual(labels, ['a/same.pdf', 'b/same.pdf', 'other.pdf']);
   });
 
+  it('gives the same path twice a suffix rather than its whole path', () => {
+    assert.deepEqual(distinctLabels(['/w/a/same.pdf', '/w/a/same.pdf']), ['same.pdf', 'same.pdf (2)']);
+  });
+
   it('avoids the names a layout is already using', () => {
     assert.deepEqual(distinctLabels(['/w/plot.pdf'], ['Description', 'plot.pdf']), ['plot.pdf (2)']);
   });
@@ -502,11 +611,248 @@ describe('generateFolderComparison, against a revision', () => {
     assert.ok(!described.some((entry) => entry.includes('readme') || entry.includes('Makefile')));
   });
 
+  it('names the column with a twelve-character hash and the subject', async () => {
+    const left = tree();
+    const generated = await generateFolderComparison({
+      left,
+      commit: HASH,
+      commitSubject: 'Fix axis labels',
+      commitDate: '2026-11-02',
+      layoutDir: left,
+      nPagesMax: 1,
+    });
+
+    assert.equal(generated.layout.columns[2], `${path.basename(left)} at 1a2b3c4d5e6f — Fix axis labels`);
+    assert.match(generated.layout.rows[0]![2]!, /::commit 1a2b3c4d5e6f$/);
+    assert.equal(generated.layout.comments[0], `# Folder compared against ${HASH} — Fix axis labels (2026-11-02).`);
+    assertRoundTrips(generated);
+  });
+
+  it('leaves the subject out of an "Only in" caption, where it could pass for a plot', async () => {
+    const left = tree();
+    const generated = await generateFolderComparison({
+      left,
+      commit: HASH,
+      commitSubject: 'Regenerate plots/fit.pdf',
+      commitFiles: ['figs/single.pdf', 'figs/deleted-since.pdf'],
+      layoutDir: left,
+      nPagesMax: 1,
+    });
+
+    const row = generated.layout.rows.find((candidate) => candidate[0]!.includes('deleted-since'));
+    assert.equal(row![3], `Only in ${path.basename(left)} at 1a2b3c4d5e6f::center`);
+    assert.equal(classifyCell(row![3]!).kind, 'text');
+    assertRoundTrips(generated);
+  });
+
+  it('keeps a subject that would break the layout out of the column name', async () => {
+    const left = tree();
+    const generated = await generateFolderComparison({
+      left,
+      commit: HASH,
+      commitSubject: 'Rename `fit`\tto std::fit\nfor "R"',
+      layoutDir: left,
+      nPagesMax: 1,
+    });
+
+    assert.equal(generated.layout.columns[2], `${path.basename(left)} at 1a2b3c4d5e6f — Rename fit to std:fit for "R`);
+    assertRoundTrips(generated);
+  });
+
   it('refuses to compare one folder against nothing', async () => {
     await assert.rejects(
       () => generateFolderComparison({ left: tree(), layoutDir: '/tmp', nPagesMax: 1 }),
       /needs a revision/,
     );
+  });
+});
+
+/**
+ * A history is the folder-against-a-revision table with more revisions in it
+ * and no difference column. The file lists come from the caller, as there.
+ */
+describe('generateHistory', () => {
+  const NEWER = { hash: 'aaaaaaaaaaaa' + 'b'.repeat(28), subject: 'Recolour points', date: '2026-11-20' };
+  const OLDER = { hash: 'cccccccccccc' + 'd'.repeat(28), subject: 'Add plot', date: '2026-10-01' };
+
+  it('puts one column per commit, newest first, and no difference column', async () => {
+    const root = tree();
+    const generated = await generateHistory({
+      target: path.join(root, 'figs', 'multi.pdf'),
+      kind: 'file',
+      revisions: [NEWER, OLDER],
+      includeWorkingTree: false,
+      layoutDir: root,
+    });
+
+    assert.deepEqual(generated.layout.columns, ['Page', 'aaaaaaaaaaaa — Recolour points', 'cccccccccccc — Add plot']);
+    assert.deepEqual(generated.layout.rows[0], [
+      '1::vcenter',
+      'figs/multi.pdf::page 1::resolution 150::commit aaaaaaaaaaaa',
+      'figs/multi.pdf::page 1::resolution 150::commit cccccccccccc',
+    ]);
+    assert.ok(!generated.layout.rows.flat().some((cell) => cell.startsWith('diff(')));
+    assertRoundTrips(generated);
+  });
+
+  it('adds the working tree as the first column, without a commit, only when asked', async () => {
+    const root = tree();
+    const options = {
+      target: path.join(root, 'figs', 'single.pdf'),
+      kind: 'file' as const,
+      revisions: [NEWER],
+      layoutDir: root,
+    };
+
+    const withIt = await generateHistory({ ...options, includeWorkingTree: true });
+    assert.deepEqual(withIt.layout.columns, ['Page', 'Working tree', 'aaaaaaaaaaaa — Recolour points']);
+    assert.equal(withIt.layout.rows[0]![1], 'figs/single.pdf::page 1::resolution 150');
+    assertRoundTrips(withIt);
+
+    const without = await generateHistory({ ...options, includeWorkingTree: false });
+    assert.deepEqual(without.layout.columns, ['Page', 'aaaaaaaaaaaa — Recolour points']);
+  });
+
+  it('takes a row per page of the working-tree file, up to the cap, and says what the cap left out', async () => {
+    const root = tree();
+    const generated = await generateHistory({
+      target: path.join(root, 'figs', 'multi.pdf'),
+      kind: 'file',
+      revisions: [NEWER, OLDER],
+      includeWorkingTree: true,
+      layoutDir: root,
+      nPagesMax: 2,
+    });
+
+    assert.equal(generated.layout.rows.length, 2);
+    assert.equal(generated.totalImages, 6);
+    assert.deepEqual(
+      generated.truncated.map((file) => `${file.included} of ${file.pages}`),
+      ['2 of 3'],
+    );
+  });
+
+  it('keeps the full hash and date of every commit in a comment', async () => {
+    const root = tree();
+    const generated = await generateHistory({
+      target: path.join(root, 'figs', 'single.pdf'),
+      kind: 'file',
+      revisions: [NEWER, OLDER],
+      includeWorkingTree: false,
+      layoutDir: root,
+    });
+
+    assert.ok(generated.layout.comments.includes(`# Commit ${NEWER.hash} — Recolour points (2026-11-20).`));
+    assert.ok(generated.layout.comments.includes(`# Commit ${OLDER.hash} — Add plot (2026-10-01).`));
+  });
+
+  it('in a folder, leaves the cell empty where a commit did not hold the file', async () => {
+    const root = tree();
+    const folder = path.join(root, 'figs');
+    const generated = await generateHistory({
+      target: folder,
+      kind: 'folder',
+      revisions: [NEWER, OLDER],
+      includeWorkingTree: true,
+      revisionFiles: new Map([
+        [NEWER.hash, ['multi.pdf', 'single.pdf', 'supplementary/notes.docx', 'readme.txt']],
+        [OLDER.hash, ['single.pdf', 'deleted-since.pdf']],
+      ]),
+      layoutDir: root,
+      nPagesMax: 1,
+    });
+
+    assert.deepEqual(generated.layout.columns, [
+      'Description',
+      'Working tree',
+      'aaaaaaaaaaaa — Recolour points',
+      'cccccccccccc — Add plot',
+    ]);
+
+    const row = (name: string) => generated.layout.rows.find((candidate) => candidate[0]!.startsWith(name))!;
+
+    assert.deepEqual(row('multi.pdf').slice(2), ['figs/multi.pdf::page 1::resolution 150::commit aaaaaaaaaaaa', '']);
+    // Deleted since: only the old commit has it, and it gets one row.
+    assert.deepEqual(row('deleted-since.pdf').slice(1), [
+      '',
+      '',
+      'figs/deleted-since.pdf::page 1::resolution 150::commit cccccccccccc',
+    ]);
+    assert.ok(!generated.layout.rows.some((candidate) => candidate[0]!.includes('readme')), 'not a plot');
+    assertRoundTrips(generated);
+  });
+
+  it('in a folder without the working tree, gives no row to a plot no commit held', async () => {
+    const root = tree();
+    const folder = path.join(root, 'figs');
+    // On disk but never committed, such as a git-ignored plot.
+    const generated = await generateHistory({
+      target: folder,
+      kind: 'folder',
+      revisions: [NEWER],
+      includeWorkingTree: false,
+      revisionFiles: new Map([[NEWER.hash, ['single.pdf']]]),
+      layoutDir: root,
+      nPagesMax: 1,
+    });
+
+    assert.deepEqual(generated.layout.columns, ['Description', 'aaaaaaaaaaaa — Recolour points']);
+    assert.deepEqual(generated.layout.rows, [
+      ['single.pdf, page 1::vcenter', 'figs/single.pdf::page 1::resolution 150::commit aaaaaaaaaaaa'],
+    ]);
+  });
+
+  it('shows a commit listed twice once, and keeps apart two that only look alike', async () => {
+    const root = tree();
+    const lookalike = { hash: 'aaaaaaaaaaaa' + 'e'.repeat(28), subject: NEWER.subject, date: '2026-11-19' };
+    const generated = await generateHistory({
+      target: path.join(root, 'figs', 'single.pdf'),
+      kind: 'file',
+      revisions: [NEWER, NEWER, lookalike],
+      includeWorkingTree: false,
+      layoutDir: root,
+    });
+
+    assert.deepEqual(generated.layout.columns, [
+      'Page',
+      'aaaaaaaaaaaa — Recolour points',
+      'aaaaaaaaaaaa — Recolour points (2)',
+    ]);
+    assertRoundTrips(generated);
+  });
+
+  it('refuses to export a history with no commits in it', async () => {
+    await assert.rejects(
+      () => generateHistory({ target: tree(), kind: 'folder', revisions: [], includeWorkingTree: true, layoutDir: '/tmp' }),
+      /at least one revision/,
+    );
+  });
+});
+
+describe('commitLabel', () => {
+  it('shortens a full hash and leaves a revision someone typed alone', () => {
+    assert.equal(abbreviateCommit(HASH), '1a2b3c4d5e6f');
+    assert.equal(abbreviateCommit('abc1234'), 'abc1234');
+    assert.equal(abbreviateCommit('HEAD~2'), 'HEAD~2');
+    assert.equal(abbreviateCommit('feature/a-branch-longer-than-twelve'), 'feature/a-branch-longer-than-twelve');
+  });
+
+  it('is the hash alone when there is no subject to show', () => {
+    assert.equal(commitLabel(HASH), '1a2b3c4d5e6f');
+    assert.equal(commitLabel(HASH, ' \t '), '1a2b3c4d5e6f');
+  });
+
+  it('cuts a long subject to fifty characters, ending in an ellipsis', () => {
+    const subject = 'Rework the axis labels on every diagnostic plot so they match the report template';
+    const shown = commitLabel(HASH, subject).slice('1a2b3c4d5e6f — '.length);
+
+    assert.ok(Array.from(shown).length <= 50, `"${shown}" is too long`);
+    assert.ok(shown.endsWith('…'));
+    assert.ok(subject.startsWith(shown.slice(0, -1)), 'the start of the subject survives');
+  });
+
+  it('drops a trailing quote, which a diff cell would strip from the name', () => {
+    assert.equal(commitLabel(HASH, "Revert 'fit'"), "1a2b3c4d5e6f — Revert 'fit");
   });
 });
 

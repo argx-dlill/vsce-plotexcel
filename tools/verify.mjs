@@ -64,7 +64,11 @@ const steps = [
 
 function run(command, args) {
   return new Promise((resolve) => {
-    const child = spawn(command, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' });
+    // Only `npx` needs a shell on Windows, where it is a .cmd file. Node itself
+    // must not go through one: cmd splits an unquoted `C:\Program Files\...`
+    // at the space and every step fails before it starts.
+    const shell = process.platform === 'win32' && command !== process.execPath;
+    const child = spawn(command, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], shell });
 
     let output = '';
     child.stdout.on('data', (chunk) => (output += chunk));

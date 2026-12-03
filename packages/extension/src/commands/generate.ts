@@ -60,7 +60,7 @@ export async function generateLayoutCommand(uri?: vscode.Uri, uris?: vscode.Uri[
         }),
     );
 
-  let generated = await build(configuration.nPagesMax);
+  const generated = await build(configuration.nPagesMax);
 
   if (generated.layout.rows.length === 0) {
     void vscode.window.showWarningMessage(
@@ -72,24 +72,20 @@ export async function generateLayoutCommand(uri?: vscode.Uri, uris?: vscode.Uri[
   await vscode.workspace.fs.writeFile(destination, Buffer.from(formatLayout(generated.layout), 'utf8'));
   log().info(`Generated ${vscode.workspace.asRelativePath(destination)} from ${generated.files.length} files.`);
 
-  const document = await vscode.window.showTextDocument(destination);
-  await warnAboutEstimates(generated);
-  generated = await takeAllPagesIfAsked(generated, destination, build);
-
-  const render = 'Render it';
-  const choice = await vscode.window.showInformationMessage(
-    `${generated.layout.rows.length} rows from ${generated.files.length} files. Edit the table, then render.`,
-    render,
+  await renderOrOpen(
+    generated,
+    destination,
+    build,
+    configuration.renderAfterGenerate,
+    (final) => `${final.layout.rows.length} rows from ${final.files.length} files. Edit the table, then render.`,
   );
-
-  if (choice === render) await vscode.commands.executeCommand('plotexcel.render', document.document.uri);
 }
 
 /**
  * Several plots, or several folders, in columns beside each other.
  *
  * For the things that are nearly the same — one folder per run, one export per
- * week. Generate Table Layout puts them one under another, which is the wrong
+ * week. Render in Rows puts them one under another, which is the wrong
  * shape for reading them against each other: what is wanted is page 3 of each
  * of them on one row. Comparing *two* things already produces that table, but
  * only two and always with a difference column, so this is the same gesture
@@ -161,7 +157,7 @@ export async function layoutSideBySideCommand(uri?: vscode.Uri, uris?: vscode.Ur
         }),
     );
 
-  let generated = await build(configuration.nPagesMax);
+  const generated = await build(configuration.nPagesMax);
 
   if (generated.layout.rows.length === 0) {
     void vscode.window.showWarningMessage(
@@ -176,16 +172,49 @@ export async function layoutSideBySideCommand(uri?: vscode.Uri, uris?: vscode.Ur
       `${vscode.workspace.asRelativePath(destination)}.`,
   );
 
+  await renderOrOpen(
+    generated,
+    destination,
+    build,
+    configuration.renderAfterGenerate,
+    (final) =>
+      `${final.layout.rows.length} rows, one column per ${comparingFolders ? 'folder' : 'plot'}. ` +
+      'Edit the table, then render.',
+  );
+}
+
+/**
+ * Render a layout that has just been written, or open it to be edited first.
+ *
+ * Rendering straight away is the default because the workbook is what was
+ * asked for, and the editor with its "Render it" button was a step between
+ * asking for one and getting it. Nothing is lost by skipping it — the file is
+ * on disk and in the plotExcel view, to be edited and rendered again whenever
+ * someone wants a different table.
+ */
+async function renderOrOpen(
+  generated: GeneratedLayout,
+  destination: vscode.Uri,
+  build: (cap: number) => Thenable<GeneratedLayout>,
+  renderNow: boolean,
+  summary: (final: GeneratedLayout) => string,
+): Promise<void> {
+  if (renderNow) {
+    await warnAboutEstimates(generated);
+    // Before the render, not after it: the workbook has to be made from the
+    // layout as it ends up, and a render cannot be topped up with the pages
+    // the cap left out.
+    await takeAllPagesIfAsked(generated, destination, build);
+    await vscode.commands.executeCommand('plotexcel.render', destination);
+    return;
+  }
+
   const document = await vscode.window.showTextDocument(destination);
   await warnAboutEstimates(generated);
-  generated = await takeAllPagesIfAsked(generated, destination, build);
+  const final = await takeAllPagesIfAsked(generated, destination, build);
 
   const render = 'Render it';
-  const choice = await vscode.window.showInformationMessage(
-    `${generated.layout.rows.length} rows, one column per ${comparingFolders ? 'folder' : 'plot'}. ` +
-      'Edit the table, then render.',
-    render,
-  );
+  const choice = await vscode.window.showInformationMessage(summary(final), render);
 
   if (choice === render) await vscode.commands.executeCommand('plotexcel.render', document.document.uri);
 }
@@ -196,8 +225,8 @@ export async function layoutSideBySideCommand(uri?: vscode.Uri, uris?: vscode.Ur
  * Generating again is cheap where it matters: a conversion is cached under a
  * path that does not depend on the page or the resolution, so the second pass
  * re-reads the PDF the first pass made rather than starting a browser again.
- * The layout is already on disk and open, so the answer is written over it and
- * the editor reloads.
+ * The layout is already on disk, so the answer is written over it — and when
+ * it is open in an editor, the editor reloads.
  */
 async function takeAllPagesIfAsked(
   generated: GeneratedLayout,

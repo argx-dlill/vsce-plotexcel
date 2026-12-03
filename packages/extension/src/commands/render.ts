@@ -155,20 +155,30 @@ async function announce(
   const reveal = 'Reveal in File Explorer';
   const details = 'Show details';
 
-  const actions = issues > 0 ? [open, details] : [open, reveal];
   const summary =
     issues > 0
       ? `Rendered ${images} cells, ${issues} could not be produced.`
       : `Rendered ${images} cells into ${basenameOf(outputPath)}.`;
+  const message = missing > 0 && issues > 0 ? `${summary} Some tools are missing on this machine.` : summary;
 
-  if (configuration.openAfterRender && issues === 0) {
+  if (configuration.openAfterRender) {
+    // Opened even when cells failed: a failed cell is a placeholder image that
+    // says what went wrong, so the workbook is where the answer is. Holding it
+    // back made the person with a problem take one more step than anyone else.
     await vscode.env.openExternal(target);
+
+    // Excel coming to the front already says the render finished; a
+    // notification offering to open what is opening is noise.
+    if (issues === 0) {
+      vscode.window.setStatusBarMessage(`plotExcel: ${summary}`, 5000);
+      return;
+    }
+
+    if ((await vscode.window.showWarningMessage(message, details)) === details) show();
+    return;
   }
 
-  const choice = await vscode.window.showInformationMessage(
-    missing > 0 && issues > 0 ? `${summary} Some tools are missing on this machine.` : summary,
-    ...actions,
-  );
+  const choice = await vscode.window.showInformationMessage(message, ...(issues > 0 ? [open, details] : [open, reveal]));
 
   if (choice === open) await vscode.env.openExternal(target);
   else if (choice === reveal) await vscode.commands.executeCommand('revealFileInOS', target);

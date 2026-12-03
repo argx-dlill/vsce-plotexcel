@@ -8,3 +8,4 @@ out/
 # deliberately committed as fixtures.
 tools/r-vectors.json
 tools/r-styles.txt
+.scratch/

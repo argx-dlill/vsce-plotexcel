@@ -26,6 +26,7 @@ const UNIT = '\u001f';
 export function createGitRevisionReader(command = 'git'): RevisionReader & {
   listRevisions(filePath: string, limit?: number): Promise<Revision[]>;
   listFiles(folderPath: string, revision: string): Promise<string[] | undefined>;
+  hasUncommittedChanges(targetPath: string): Promise<boolean>;
   repositoryRoot(filePath: string): Promise<string | undefined>;
 } {
   async function repositoryRoot(filePath: string): Promise<string | undefined> {
@@ -127,6 +128,27 @@ export function createGitRevisionReader(command = 'git'): RevisionReader & {
         .map((line) => line.trim())
         .filter((line) => line.length > 0 && line.startsWith(base))
         .map((line) => line.slice(base.length));
+    },
+
+    /**
+     * Whether a file or folder on disk differs from its newest commit:
+     * modified, staged, deleted or untracked.
+     *
+     * A history export puts the working tree in a column of its own only when
+     * this is true; for a clean file that column would repeat the one beside
+     * it. False when git cannot answer, for the same reason.
+     */
+    async hasUncommittedChanges(targetPath: string): Promise<boolean> {
+      const root = await repositoryRoot(targetPath);
+      if (root === undefined) return false;
+
+      const scope = relativeTo(root, targetPath);
+      const result = await run(command, ['-C', root, 'status', '--porcelain', '--', scope === '' ? '.' : scope], {
+        timeoutMs: 30_000,
+      });
+      if (result.code !== 0) return false;
+
+      return result.stdout.toString('utf8').trim().length > 0;
     },
 
     repositoryRoot,

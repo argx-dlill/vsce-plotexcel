@@ -27,7 +27,16 @@ export interface Recorder {
   readonly views: { id: string; provider: unknown }[];
   readonly warnings: string[];
   /** What the person was shown, as opposed to what the stub noticed. */
-  readonly messages: { kind: string; message: string }[];
+  readonly messages: { kind: string; message: string; actions?: string[] }[];
+  /** What was opened in an editor. */
+  readonly opened: unknown[];
+  /** What was handed to the operating system to open, such as a workbook. */
+  readonly external: { fsPath: string }[];
+  readonly statusBar: string[];
+  /** Every input box shown, with the answer given and any refusal of it. */
+  readonly inputs: { prompt?: string; placeHolder?: string; value?: string; answer?: string; refusal?: string }[];
+  /** Every webview panel created, with what was put in it. */
+  readonly panels: { viewType: string; title: string; webview: { html: string } }[];
   reset(): void;
 }
 
@@ -37,6 +46,11 @@ export interface StubState {
   settings?: Record<string, unknown>;
   documents?: unknown[];
   isTrusted?: boolean;
+  /** `workspace.fs`, keyed on forward-slashed paths. Writes land here too. */
+  files?: Record<string, Buffer | string>;
+  directories?: string[];
+  /** What the input boxes are answered with, in order; after that, dismissed. */
+  inputAnswers?: string[];
 }
 
 /**
