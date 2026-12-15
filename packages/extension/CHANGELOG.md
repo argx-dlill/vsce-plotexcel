@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.1 — 2026-12-15
 
 - **Compare with Revision names the current version** (#7). The revision's
   column was `fit.pdf at 1a2b3c4d5e6f — Fix axis labels`, but the version on
