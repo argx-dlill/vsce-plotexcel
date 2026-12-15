@@ -263,6 +263,17 @@ already commits to, and what it learned along the way.
   is classified by its text alone, so `Only in plots at 1a2b3c4d5e6f —
   Regenerate fit.pdf::center` is read as a plot. The hash identifies the side
   well enough there; the header beside it has the subject.
+- **The version on disk is `fit.pdf — Current Version`** (#7). The bare name,
+  next to `fit.pdf at 1a2b3c4d5e6f — …`, did not say which side was which. The
+  issue typed a hyphen; the em dash is the one the revision's header already
+  uses, so the two read alike. Folders compared with a revision get it too
+  (`plots — Current Version`). The "Only in" caption for a plot that exists
+  only in the revision is still built from the folder's name, not the column's,
+  because `Only in plots — Current Version at 1a2b3c4d5e6f` would call the
+  revision the current version. Export Git History's `Working tree` column
+  keeps its name: it appears only when there are uncommitted changes, which is
+  exactly what it says. Comparing two paths is unchanged, because neither side
+  there is the current version of the other.
 
 ## Comparing two paths
 

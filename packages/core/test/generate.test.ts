@@ -252,8 +252,31 @@ describe('generateComparison', () => {
       layoutDir: root,
     });
 
-    assert.deepEqual(generated.layout.columns, ['Page', 'single.pdf', 'single.pdf at HEAD~2', 'Difference']);
+    assert.deepEqual(generated.layout.columns, [
+      'Page',
+      'single.pdf — Current Version',
+      'single.pdf at HEAD~2',
+      'Difference',
+    ]);
     assert.match(generated.layout.rows[0]![2]!, /::commit HEAD~2$/);
+  });
+
+  it('names the working tree side the current version, so it is not mistaken for the revision', async () => {
+    const root = tree();
+    const generated = await generateComparison({
+      first: path.join(root, 'figs', 'multi.pdf'),
+      commit: HASH,
+      commitSubject: 'Fix axis labels',
+      layoutDir: root,
+    });
+
+    assert.equal(generated.layout.columns[1], 'multi.pdf — Current Version');
+    assert.equal(generated.layout.columns[2], 'multi.pdf at 1a2b3c4d5e6f — Fix axis labels');
+    assert.equal(
+      generated.layout.rows[0]![3],
+      'diff(`multi.pdf — Current Version`, `multi.pdf at 1a2b3c4d5e6f — Fix axis labels`)',
+    );
+    assertRoundTrips(generated);
   });
 
   it('tells apart two files that share a name, and the layout still parses', async () => {
@@ -562,6 +585,46 @@ describe('generateFolderComparison, against a revision', () => {
     assert.match(generated.layout.rows[0]![3]!, /diff\(`[^`]+`, `[^`]+ at abc1234`\)/);
   });
 
+  it('names the working tree side after the folder and the current version', async () => {
+    const left = tree();
+    const generated = await generateFolderComparison({
+      left,
+      commit: HASH,
+      commitSubject: 'Fix axis labels',
+      layoutDir: left,
+      nPagesMax: 1,
+    });
+    const name = path.basename(left);
+
+    assert.deepEqual(generated.layout.columns, [
+      'Description',
+      `${name} — Current Version`,
+      `${name} at 1a2b3c4d5e6f — Fix axis labels`,
+      'Difference',
+    ]);
+    assert.equal(
+      generated.layout.rows[0]![3],
+      `diff(\`${name} — Current Version\`, \`${name} at 1a2b3c4d5e6f — Fix axis labels\`)`,
+    );
+    assertRoundTrips(generated);
+  });
+
+  it('says "Only in" the current version for a plot added since the revision', async () => {
+    const left = tree();
+    const generated = await generateFolderComparison({
+      left,
+      commit: HASH,
+      commitFiles: ['figs/single.pdf'],
+      layoutDir: left,
+      nPagesMax: 1,
+    });
+
+    const row = generated.layout.rows.find((candidate) => candidate[0]!.includes('multi'));
+    assert.equal(row![3], `Only in ${path.basename(left)} — Current Version::center`);
+    assert.equal(classifyCell(row![3]!).kind, 'text');
+    assertRoundTrips(generated);
+  });
+
   it('shows a plot added since the revision as missing on that side', async () => {
     const left = tree();
     copyFileSync(path.join(docs, '01-Iris.pdf'), path.join(left, 'figs', 'brand-new.pdf'));
@@ -643,6 +706,22 @@ describe('generateFolderComparison, against a revision', () => {
     assert.equal(row![3], `Only in ${path.basename(left)} at 1a2b3c4d5e6f::center`);
     assert.equal(classifyCell(row![3]!).kind, 'text');
     assertRoundTrips(generated);
+  });
+
+  it('names the folder and the hash, not the current version, for a plot only in the revision', async () => {
+    const left = tree();
+    const generated = await generateFolderComparison({
+      left,
+      commit: HASH,
+      commitSubject: 'Fix axis labels',
+      commitFiles: ['figs/single.pdf', 'figs/deleted-since.pdf'],
+      layoutDir: left,
+      nPagesMax: 1,
+    });
+
+    const row = generated.layout.rows.find((candidate) => candidate[0]!.includes('deleted-since'));
+    assert.equal(row![3], `Only in ${path.basename(left)} at 1a2b3c4d5e6f::center`);
+    assert.doesNotMatch(row![3]!, /Current Version/);
   });
 
   it('keeps a subject that would break the layout out of the column name', async () => {

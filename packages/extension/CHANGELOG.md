@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Compare with Revision names the current version** (#7). The revision's
+  column was `fit.pdf at 1a2b3c4d5e6f — Fix axis labels`, but the version on
+  disk was just `fit.pdf`. It is now `fit.pdf — Current Version`, and a folder
+  compared with a revision gets `plots — Current Version`. Comparing two files
+  or two folders, and Export Git History's **Working tree** column, are
+  unchanged.
+
 ## 0.5.0 — 2026-12-03
 
 - **Two commands renamed to say how they arrange plots.** Generate Table Layout

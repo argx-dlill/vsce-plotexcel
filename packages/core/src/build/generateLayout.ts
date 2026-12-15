@@ -212,7 +212,7 @@ export async function generateComparison(options: GenerateComparisonOptions): Pr
   // Two paths can share a basename — `run-1/fit.pdf` against `run-2/fit.pdf` —
   // and a repeated column name stops the layout from parsing at all.
   const [firstLabel, secondLabel] = comparingRevisions
-    ? [path.basename(first), `${path.basename(first)} at ${commitLabel(options.commit!, options.commitSubject)}`]
+    ? [currentLabel(first), `${path.basename(first)} at ${commitLabel(options.commit!, options.commitSubject)}`]
     : distinctLabels([first, second]);
   const columns = ['Page', firstLabel!, secondLabel!, 'Difference'];
   const rows: string[][] = [];
@@ -513,6 +513,18 @@ export function commitLabel(hash: string, subject?: string): string {
 }
 
 /**
+ * The working tree's side of a comparison with a revision.
+ *
+ * The bare file name, beside `fit.pdf at 1a2b3c4d5e6f — …`, did not say which
+ * version it was. The em dash is the one `commitLabel` uses, so the two
+ * headers read alike. Comparing two paths does not use this: neither side
+ * there is the current version of the other.
+ */
+function currentLabel(target: string): string {
+  return `${path.basename(target)} — Current Version`;
+}
+
+/**
  * The comment that keeps a comparison traceable.
  *
  * The column name carries a shortened hash and a shortened subject, which is
@@ -593,12 +605,16 @@ export async function generateFolderComparison(options: GenerateFolderComparison
   // Two folders can share a name — `run-1/plots` against `run-2/plots` — and
   // a repeated column name stops the layout from parsing at all.
   const [leftLabel, rightLabel] = comparingRevisions
-    ? [path.basename(left), `${path.basename(left)} at ${commitLabel(options.commit!, options.commitSubject)}`]
+    ? [currentLabel(left), `${path.basename(left)} at ${commitLabel(options.commit!, options.commitSubject)}`]
     : distinctLabels([left, right]);
   const columns = ['Description', leftLabel!, rightLabel!, 'Difference'];
   // The "Only in" caption leaves the subject out. A caption is classified by
   // its text, and one ending in "Regenerate fit.pdf" would be read as a plot.
-  const onlyInRight = comparingRevisions ? `${leftLabel} at ${abbreviateCommit(options.commit!)}` : rightLabel;
+  // It names the folder, not the left column: "plots — Current Version at …"
+  // would say the revision is the current version.
+  const onlyInRight = comparingRevisions
+    ? `${path.basename(left)} at ${abbreviateCommit(options.commit!)}`
+    : rightLabel;
   const suffix = comparingRevisions ? `::commit ${abbreviateCommit(options.commit!)}` : '';
   const rows: string[][] = [];
   const files: DiscoveredFile[] = [];

@@ -83,7 +83,8 @@ is already there.
   second one → **Compare Visually with Selected**
 - Or select two files at once → **Visually Diff These Two**
 - Or select one, then **plotExcel: Compare Selected with Revision…** to diff it
-  against any git commit, tag or branch
+  against any git commit, tag or branch. The columns are named
+  `fit.pdf — Current Version` and `fit.pdf at 1a2b3c4d5e6f — Fix axis labels`
 
 Changed pixels come out red; area covered by only one of the two, amber.
 
