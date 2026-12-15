@@ -9,3 +9,4 @@ out/
 tools/r-vectors.json
 tools/r-styles.txt
 .scratch/
+.claude/worktrees/
