@@ -1,243 +1,213 @@
-# Plan — open issues from `.scratch/issues.json`
+# Plan — open issues, 15 December 2026
 
-Four issues. #3 (footers below plots) is deferred at the user's request.
+Two issues, both by argx-dlill. #3 was deferred in the 0.5.0 run; a comment
+added today ("no diffing for footers needed though") brings it back.
 
-| # | Issue | Work package |
-|---|---|---|
-| 1 | Compare with Revision: show first line of commit message and an abbreviated commit | A |
-| 4 | Comparing two files with the same name fails ("names must be unique") | A |
-| 5 | Don't preview the generated layout, render directly; confirm only above 1000; open in Excel directly (setting) | B |
-| 2 | Export a file's or folder's full git history into a workbook, a column per commit | C |
-| 3 | ~~Footer file below the plot~~ | deferred |
+| # | Issue | Work package | Size |
+|---|---|---|---|
+| 7 | Compare with Revision: the current version's column says "Current Version" | A | small |
+| 3 | A plot's `_footer.txt` goes in a wrapped text cell below it | B | medium–large |
+
+**Status:** answers in; implementing A, then B.
 
 ## Order and parallelism
 
-- **Phase 1:** A and B run in parallel, each in its own git worktree. They share
-  no source files. Both add to `CHANGELOG.md` and `docs/decisions.md`, and those
-  conflicts get resolved by hand when merging.
-- **Phase 2:** C, after A is merged. C uses A's commit-label helper and the
-  comparison plumbing.
-
-Every package finishes with `npm run verify` green. Each one adds its tests,
-an `## Unreleased` entry in `packages/extension/CHANGELOG.md` (no such heading
-exists yet; `tools/release.mjs` looks for one), and a line in
-`docs/decisions.md` for any decision it makes.
+- **A first, then B.** Both change `packages/core/src/build/generateLayout.ts`
+  and `packages/core/test/generate.test.ts`, and B's footer rows in revision
+  comparisons have to sit under A's new column name. A is small. Merge it and
+  push it, then start B from the pushed `main`.
+- Every package finishes with `npm run verify` green (baseline: all green, no
+  failures). Each one adds its tests, an `## Unreleased` entry in
+  `packages/extension/CHANGELOG.md` (no such heading exists yet;
+  `tools/release.mjs` looks for one), and a line in `docs/decisions.md` for
+  every decision it makes.
 
 ---
 
-## A — Better column names in comparisons (#1, #4)
+## A — "Current Version" in Compare with Revision (#7)
 
-### #4: two files with the same name
+The issue: the revision's column is `fit.pdf at 1a2b3c4d5e6f — Fix axis
+labels`, but the current version's column is just `fit.pdf`. Make it
+`fit.pdf — Current Version`.
 
-**Cause.** `generateComparison` and `generateFolderComparison`
-(`packages/core/src/build/generateLayout.ts`) name the columns with
-`path.basename(first)` and `path.basename(second)`. When `run-1/fit.pdf` is
-compared with `run-2/fit.pdf`, two columns share a name, and `parseLayout`
-rejects the layout ("Column names must be unique"). The same thing happens
-with two folders that have the same name.
+**Where.** In `generateComparison` (`generateLayout.ts:214`) and
+`generateFolderComparison` (`generateLayout.ts:595`), change the left-hand label
+when `comparingRevisions` is set. Comparing two paths keeps `distinctLabels`
+unchanged: neither side there is "current".
 
-**Fix.** When comparing two paths (not a revision), name the columns with the
-existing `distinctLabels([first, second])`. Lay Out Side by Side already uses
-it. It grows a name leftwards a folder at a time until the two differ, so
-`run-1/fit.pdf` and `run-2/fit.pdf` become exactly that. The issue asks for
-"everything from the common root". `distinctLabels` gives the shortest
-distinguishing suffix instead, which usually comes to the same thing. It keeps
-compare consistent with side-by-side and reuses tested code. Note this
-deviation in the decisions line.
+- **The dash:** an em dash (`—`), the same one `commitLabel` puts between the
+  hash and the subject in the column next to it *(question 1)*.
+- **Folder comparisons too.** Compare with Revision on a folder goes through
+  `generateFolderComparison` and gets `plots — Current Version`.
+- **Watch `onlyInRight`** (`generateLayout.ts:601`). It is built from
+  `leftLabel` and would become `Only in plots — Current Version at 1a2b…`. Build
+  it from `path.basename(left)` so it stays `Only in plots at 1a2b3c4d5e6f`.
+  `Only in ${columns[1]}` (the other side) correctly becomes
+  `Only in plots — Current Version::center`.
+- **The `diff(…)` cells** name the column in backticks, so the new name needs
+  nothing else. Test that it round-trips.
+- **Unchanged:** Export Git History's `Working tree` column *(question 2)*, and
+  the CLI's `generate --commit` with its `Now` / `At <rev>` columns, which is a
+  different generator (`generateFromFolder`).
 
-- Both `diff(\`A\`, \`B\`)` cells and `Only in …` captions take the new labels.
-- Comparing a path with itself still works: `distinctLabels` adds `(2)`.
-- Tests in `packages/core/test/generate.test.ts`: two same-named files in
-  different folders give distinct columns, and the layout survives a
-  `formatLayout` → `parseLayout` round trip with no diagnostics. Same for two
-  same-named folders.
+**Tests** (`packages/core/test/generate.test.ts`). Update the expectations at
+lines ~255, 561, 625 and 643. Add:
+- the current version's column of a file and of a folder compared with a
+  revision is named `<name> — Current Version`;
+- an `Only in` caption for a file that exists only in the revision names the
+  folder and the hash, not "Current Version";
+- the layout goes through `formatLayout` → `parseLayout` with no diagnostics,
+  and its diff cells resolve to both columns.
 
-### #1: abbreviated commit and subject in Compare with Revision
-
-Today `compareWithRevisionCommand` (`packages/extension/src/commands/compare.ts`)
-passes the full 40-character hash. It ends up in `::commit <hash>` on every
-cell and in the column header `fit.pdf at <hash>`.
-
-- **Abbreviate to 12 characters** for `::commit` and the label. That is short
-  enough to read and long enough to stay unique in practice, and `git show`
-  accepts it. Put this in one helper, e.g. `abbreviateCommit(hash)` in
-  `core/src/build/generateLayout.ts` or a small `core/src/build/revisionLabel.ts`.
-- **Subject in the header:** a new optional `commitSubject` option on
-  `generateComparison` and `generateFolderComparison`. The right-hand column
-  becomes `fit.pdf at 1a2b3c4d5e6f — Fix axis labels`.
-- **Sanitise the subject.** A column name sits inside backticks in
-  `diff(\`…\`)` and inside a TSV cell. Strip backticks, tabs and newlines. Also
-  strip `::`, since a column name may be parsed later as a caption with a style.
-  Truncate to about 50 characters with an ellipsis. Write this as one helper,
-  `commitLabel(hash, subject)`; C reuses it.
-- Keep the full hash in a layout comment, e.g.
-  `# Compared against 1a2b…(full) — Fix axis labels (2026-11-02)`, so the
-  layout is traceable.
-- The layout file name already uses `shortHash` from git. Switch it to the same
-  12-character form for consistency.
-- Tests: in core, the column label carries the abbreviation and the sanitised,
-  truncated subject. A subject with a backtick still produces a layout that
-  parses and whose diff cell resolves. Add an extension test if the harness can
-  drive the quick pick (look at `packages/extension/test/harness.ts`).
+**Docs.** README, wherever it shows the Compare with Revision column names.
+CHANGELOG under `## Unreleased`. A line in `docs/decisions.md`.
 
 **Files:** `core/src/build/generateLayout.ts`, `core/test/generate.test.ts`,
-`extension/src/commands/compare.ts`, CHANGELOG, decisions.
+possibly `extension/test/history.test.ts` / compare tests if they assert labels,
+README, CHANGELOG, decisions.
 
 ---
 
-## B — Generate goes straight to the workbook (#5)
+## B — Footers below plots (#3)
 
-### Render directly after generating
+The issue: `path/to/file.pdf` often has `path/to/file_footer.txt` next to it.
+Put its content in a wrapped text cell below the plot. A later comment says
+no diffing is needed for footers.
 
-In `packages/extension/src/commands/generate.ts`, `generateLayoutCommand` and
-`layoutSideBySideCommand` write the layout, open it with `showTextDocument`, and
-ask "Edit the table, then render." with a **Render it** button.
+### Design: a cell that shows a text file, and generators that add one
 
-- New setting **`plotexcel.renderAfterGenerate`** (boolean, default `true`).
-  - `true`: write the layout, do **not** open it, and run `plotexcel.render`
-    on it straight away.
-  - `false`: the current behaviour, which opens the layout and offers
-    **Render it**.
-- Keep `warnAboutEstimates`, which does not block. Keep `takeAllPagesIfAsked`,
-  but it now runs *before* the render, so the render uses the final layout. It
-  only prompts when the page cap actually cut something.
-- The layout file is still written to `.plotexcel/` and listed in the
-  plotExcel view, so it can still be edited and rendered again later.
-  Mention this in the CHANGELOG.
-- Update the module doc comment in `core/src/build/generateLayout.ts` ("which
-  is the whole reason a file is generated instead of a workbook being rendered
-  directly"). The file is still generated; only the editor detour goes.
+Two parts, so that the layout file stays the whole truth about the workbook:
 
-### Confirm only above 1000 cells
+1. **A new kind of cell: a text file.** A cell whose first `::` segment ends in
+   `.txt` (same strict rule as `plotExtensionOf`: no whitespace in the
+   extension) is classified as `textFile`, after diff and plot and before text.
+   At render time its content goes into a wrapped text cell. `classify` still
+   never touches the filesystem. A missing file is not a throw. It becomes a
+   text cell that says so (`Footer not found: figs/fit_footer.txt`), plus a
+   `LayoutIssue` with a `hint`. The cell is general: any `.txt` can be shown
+   this way, not only footers.
+   - Decorators: `commit` (read through `tools.revisions.read`, the same port
+     plots use) and the style names. Any other key is a diagnostic, as on a plot.
+   - Content: decode as UTF-8, drop a BOM, turn CRLF/CR into LF and tabs into
+     spaces, and **remove every other control character**. XML 1.0 forbids them
+     and they would corrupt the workbook. Excel's cell limit is 32,767
+     characters, so cut there and add an issue.
+   - **Behaviour change:** a caption whose text ends in `.txt` (`see notes.txt`)
+     used to be a plain caption. Now it is a text-file cell. This is the same
+     rule that already makes `see results.pdf` a plot. Record it in
+     `docs/decisions.md`.
+2. **Generators add a footer row.** When a plot `<dir>/<stem>.<ext>` has
+   `<dir>/<stem>_footer.txt` next to it, the generator adds a row directly
+   below it. That row holds `<dir>/<stem>_footer.txt` in each column that holds
+   the plot, with the same `::commit` suffix as the plot cell above it. The
+   description column and the Difference column stay empty: no diff for footers,
+   as the comment asks.
+   - One footer row **after every page row** of the file *(question 3)*.
+   - In revision columns (Compare with Revision, Export Git History) the footer
+     carries `::commit`, so the old column shows the old footer
+     *(question 4)*. If the footer did not exist at that revision, the cell
+     reads `No footer at 1a2b3c4d5e6f`. This is not reported as an issue, since
+     a footer added last week is not a problem. A text-file cell with no
+     `::commit` whose file is missing on disk is still an issue.
+   - Generators covered: `generateFromFolder` (Generate Table Layout / Render
+     in Rows / Split Pages into Rows), `generateComparison`,
+     `generateFolderComparison`, `generateSideBySide` (files and folders), and
+     `generateHistory`. In folder layouts the footer row appears only when at
+     least one column has the footer. The `_footer.txt` naming is fixed, not a
+     setting.
+   - Generators run in Node (`generateLayout.ts` already imports `node:fs`), so
+     the existence check is a `stat` / a lookup in the listing they already
+     have. For a revision column, check on disk only. The render answers for
+     the revision.
+   - `totalImages` does not count footer cells.
 
-- `plotexcel.confirmAbovePageCount`: change the default from 120 to **1000**,
-  in both `packages/extension/package.json` and `machine.ts`.
-- Grep for any other place that quotes 120, such as the docs, the README or the
-  `DEFAULT_PAGES_MAX` comment in `generateLayout.ts`.
+### A footer style and a row tall enough
 
-### Open in Excel, no Open / Reveal buttons
+- **Style.** All ten R styles are 18 pt bold. A footer at that size is a
+  headline. Add an eleventh style, **`footer`**: about 10 pt, not bold,
+  wrapped, top-left. Append it at the **end** of the list so that numbered
+  references keep their meaning (`styles.ts` says so). A text-file cell
+  defaults to `footer`, and `::left` etc. override it. A plain caption can use
+  `::footer` too. Record in decisions that there are now eleven styles and the
+  R package has ten. Update CLAUDE.md where it says "the ten style names".
+- **Row height.** A text row is 2 cm (`textRowHeightCm`), which is two or three
+  lines at 10 pt. `computeGeometry` (`core/src/units.ts`) gets an optional
+  per-row minimum for text-file cells. The minimum is the line count estimated
+  from the column's width (which the plots in that column already set) and the
+  footer font, times the line height, plus padding. The rows of ordinary
+  captions keep R's geometry exactly. This applies to text-file cells only.
+- Check how `workbookParts.ts` writes text with newlines. It must keep `\n` in
+  the shared or inline string, and `wrapText="1"` must be on the style, or
+  Excel shows one long line.
 
-`announce()` in `packages/extension/src/commands/render.ts` opens the workbook
-only when `openAfterRender` is set *and* there were no issues, and then still
-shows a notification with **Open** and **Reveal in File Explorer**.
+### Editor and other packages
 
-New behaviour, still driven by the existing **`plotexcel.openAfterRender`**
-(default `true`):
+- `extension`: anything that switches on `cell.kind` (hover, diagnostics,
+  completion of decorators, code lens, cells) handles `textFile`. Hover shows
+  the first lines of the file. Diagnostics flag a missing `.txt` the way they
+  flag a missing plot. Quick Look is not offered on a text-file cell.
+- `cli`: nothing new. `generate` and `compare` pick footers up through core.
+- `browser`: **not in this package.** The browser page builds its workbook
+  from a dropped folder through its own path (`packages/browser/src/build.ts`).
+  Note it as an open point for a later issue.
 
-- `true`, no issues: open the workbook. No notification with buttons; at most
-  a short status bar message (`vscode.window.setStatusBarMessage`, a few
-  seconds) naming the file.
-- `true`, with issues: open the workbook anyway, since failed cells are
-  placeholder images that say what went wrong, and show a warning with
-  **Show details** only.
-- `false`: the current notification with **Open**, **Reveal in File Explorer**
-  and **Show details**.
-- Update the setting's description so it says what each value does.
+**Tests** that name behaviour, for example:
+- core/classify: a `.txt` path is a text-file cell; `see notes .txt` and a
+  `::style`-only caption are still text; diff and plot still win.
+- core/render: the content lands in the cell with line breaks kept and control
+  characters gone; a missing file gives a "not found" cell and an issue with a
+  hint; `::commit` reads through the revision port; a file absent at a
+  revision gives "No footer at …" and no issue; the row is taller for a long
+  footer; caption rows keep 2 cm.
+- core/generate: one test per generator, each checking that a footer row
+  follows each page of a plot that has a footer, carries `::commit` in revision
+  columns, and leaves the Difference column empty. A plot without a footer
+  gets no extra row. The layout round-trips through `formatLayout` →
+  `parseLayout` with no diagnostics.
+- core/styles: `footer` is the eleventh style, and styles 1–10 are unchanged.
+- extension: the existing harness still passes. Add a hover or diagnostics test
+  for a text-file cell if the stub supports it.
 
-**Tests:** `packages/extension/test/` checks the manifest against the code, so
-the new setting has to be declared. If `setStatusBarMessage` is missing from
-`test/vscode.cjs`, add it there explicitly. Add a test that generating with
-`renderAfterGenerate` on executes `plotexcel.render` and opens no editor, and
-one that a render with `openAfterRender` on calls `openExternal` and shows no
-Open/Reveal buttons, if the recording stub can observe them.
+**Docs.** README (the layout format and the generate flow), CLAUDE.md (the
+decorator list and the style count, plus the test count), `docs/architecture.md`
+(classify and its cell kinds), CHANGELOG, decisions (the text-file cell, the
+`.txt` reclassification, the footer style, the footer row convention, and the
+browser left out).
 
-**Files:** `extension/src/commands/{generate,render}.ts`,
-`extension/src/machine.ts`, `extension/package.json`, `extension/test/*`,
-`core/src/build/generateLayout.ts` (comments only), README if it describes the
-flow, CHANGELOG, decisions.
-
----
-
-## C — Export git history to a workbook (#2)
-
-"Like a visual diff for compare, but without a diff column, with a column per
-commit from new to old. Powerful if it supports folders as well."
-
-### Core: `generateHistory` in `core/src/build/generateLayout.ts`
-
-```ts
-interface GenerateHistoryOptions {
-  readonly target: string;                  // file or folder
-  readonly kind: 'file' | 'folder';         // told, never discovered (core does not stat)
-  readonly revisions: readonly { hash: string; subject: string; date: string }[]; // newest first
-  readonly includeWorkingTree: boolean;     // a first column for the file on disk
-  readonly revisionFiles?: ReadonlyMap<string, readonly string[]>; // folder: what each commit held, relative to target
-  readonly layoutDir: string;
-  readonly resolution?: number;
-  readonly nPagesMax?: number;
-  readonly exclude?: RegExp;
-  readonly pageCounter?: PageCounter;
-}
-```
-
-- **Columns:** `Page` (file) or `Description` (folder), then `Working tree`
-  if requested, then one column per revision, newest first. Name each one with
-  A's `commitLabel(hash, subject)`. Run the result through a dedupe step,
-  because two commits can share a subject and their prefixes are distinct
-  anyway.
-- **Cells:** `path::page N::resolution R::commit <12-char>`. The working-tree
-  column has no `::commit`. **No diff column.**
-- **File:** a row per page. Count pages from the working-tree file, capped by
-  `nPagesMax`. A revision with fewer pages produces a placeholder for the
-  missing page, which is the pipeline's normal behaviour.
-- **Folder:** a row per relative path and page, over the union of the working
-  tree's plot files (`findPlotFiles`) and every revision's list (filtered by
-  `revisionFiles`, as in `revisionFiles()` already). A cell is empty where that
-  commit did not hold the file. Count pages from the working tree, or 1 page
-  when the file exists only in history, as `generateFolderComparison` does.
-- Return a `GeneratedLayout` as the other generators do (`truncated`,
-  `uncertain`, `totalImages` via `countImages`).
-- Tests in `generate.test.ts`: column order is newest first; there is no diff
-  column; the working-tree column is present or absent as asked; in a folder,
-  a file missing from one commit leaves that cell empty; and the layout
-  round-trips through `parseLayout` cleanly.
-
-### Tools: `packages/tools/src/git.ts`
-
-- `listRevisions` already works for a folder (`git log -- <path>`), so reuse it.
-- Add `hasUncommittedChanges(path)`:
-  `git status --porcelain -- <path>`, true when there is output. The working-tree
-  column is only included when this is true, so a clean file does not get a
-  column identical to HEAD.
-- Tests in `packages/tools/test/` against a temp repo, if the existing git
-  tests already make one; otherwise follow what they do.
-
-### Extension: new command `plotexcel.exportHistory`
-
-- Title **"Export Git History to Workbook"**, category `plotExcel`. Add it to
-  the Explorer context menu with the same `when` as
-  `plotexcel.compareWithRevision` (plot files and folders), next to it in the
-  same group, and to the command palette.
-- Implement it in a new `extension/src/commands/history.ts`. Export
-  `buildAndRender` from `compare.ts` and reuse it, so the flow is: write the
-  layout to `.plotexcel/`, then run `plotexcel.render`. After B, that opens
-  Excel directly.
-- Flow: `requireTrust`, then `listRevisions(target, historyMaxCommits)`. With no
-  revisions, show the same warning Compare with Revision gives. For a folder,
-  call `listFiles(target, hash)` for each revision. Then `hasUncommittedChanges`,
-  `generateHistory`, `buildAndRender`. Name the layout `<name>-history`.
-- New setting **`plotexcel.historyMaxCommits`** (number, default 10, minimum 1):
-  "Most commits shown when exporting a file's or folder's history; one column
-  each, newest first." Use a setting rather than a quick pick, because every
-  extra column multiplies the render.
-- Register the command in `extension.ts`. The manifest tests will list what
-  else is missing.
-- The CLI is out of scope. A `history` subcommand would be a natural follow-up.
-
-**Files:** `core/src/build/generateLayout.ts`, `core/test/generate.test.ts`,
-`tools/src/git.ts`, `tools/test/*`, `extension/src/commands/{history,compare}.ts`,
-`extension/src/extension.ts`, `extension/package.json`, `extension/test/*`,
-README (command list), `docs/architecture.md` (command count and file list),
-CHANGELOG, decisions.
+**Files:** `core/src/types.ts`, `core/src/spec/classify.ts`, a new
+`core/src/spec/textFileSpec.ts` (or the equivalent in `plotSpec.ts`),
+`core/src/styles.ts`, `core/src/build/renderLayout.ts`, `core/src/units.ts`,
+`core/src/xlsx/workbookParts.ts` (if needed),
+`core/src/build/generateLayout.ts`, `core/test/*`,
+`extension/src/language/*`, README, CLAUDE.md, docs.
 
 ---
+
+## Design questions (answered 15 December 2026)
+
+1. **#7: dash.** `fit.pdf — Current Version` (em dash, like the commit column)
+   or `fit.pdf - Current Version` (hyphen, as typed)? *Recommended: em dash.*
+2. **#7: Export Git History.** Rename its `Working tree` column to
+   `Current Version` as well? *Recommended: no; the issue is about Compare with
+   Revision, and "Working tree" says "uncommitted", which is exactly when that
+   column appears.*
+3. **#3: which rows.** A footer row after every page, or only after the last
+   page of each file? *Recommended: after every page; a row is a page, and
+   rows get moved and deleted.*
+4. **#3: footers in revision columns.** The footer at that revision
+   (`::commit`) or always the current one? *Recommended: at that revision.*
+
+**Answers.** 1: em dash (the user had no preference). 2: no, `Working tree`
+stays. 3: after every page. 4: at that revision (`::commit`). The user also
+accepts that a caption ending in `.txt` becomes a text-file cell: footers
+always end in `.txt`. The browser page stays out of B, as planned; it gets a
+follow-up issue.
 
 ## Done means
 
-- `npm run verify` is green after all three are merged.
+- `npm run verify` is green after both are merged.
 - The CHANGELOG has an `## Unreleased` section with one entry per user-visible
   change.
-- `docs/decisions.md` records: compare columns via `distinctLabels`; the
-  12-character commit; render-after-generate replacing the editor detour; and
-  the history export's working-tree rule.
-- The test count in `CLAUDE.md` ("295 tests") is updated.
+- `docs/decisions.md` records the decisions above.
+- The test count in `CLAUDE.md` is updated.
+- A local `.vsix` is built for trying (not released).
