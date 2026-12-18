@@ -116,10 +116,15 @@ it first, so the next worktree starts from it.
 
 - `npm run verify` on `main`. Failures beyond the baseline: fix them before
   pushing.
-- Rebuild the `.vsix` so the user can try it (standing request, see memory
-  `build-vsix-locally`): `npm run package` in `packages/extension`, then
-  `node tools/check-packaged-mupdf.mjs` from the root. MuPDF stays bundled;
-  the build does not bump the version.
+- **Always rebuild the `.vsix`, automatically, as the last step after the
+  merges** — never skip it, never wait to be asked (standing request, see
+  memory `build-vsix-locally`). `dist/plotexcel.vsix` must never be older than
+  `main`. Run `npm run package` in `packages/extension`, then
+  `node tools/check-packaged-mupdf.mjs` from the root. Confirm it is current:
+  `unzip -p dist/plotexcel.vsix extension/package.json | grep '"version"'`
+  matches `packages/extension/package.json`, and the file's timestamp is new.
+  MuPDF stays bundled; the build does not bump the version. If the build
+  fails, say so in the report instead of leaving the stale file silently.
 - Update the status line of PLAN.md; commit and push it with the rest (in the
   same squash or a separate small commit).
 - `git push origin main`. Then close the issues found already implemented in
@@ -136,5 +141,6 @@ it first, so the next worktree starts from it.
   through `npm run release <bump>` and pushing the tag, so the GitHub Actions
   workflow publishes it (see CLAUDE.md "Running things"). A locally built
   `.vsix` is never uploaded as a release.
+- State the `.vsix` version and build time you verified.
 - To try the build: `code --install-extension dist/plotexcel.vsix --force`
   (replaces the installed extension; the user runs it).
